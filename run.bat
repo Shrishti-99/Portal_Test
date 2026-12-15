@@ -4,7 +4,7 @@ echo ========================================================
 echo Starting Mazda Portal Comparison Agent Web Dashboard...
 echo ========================================================
 echo.
-echo Dashboard URL: http://127.0.0.1:8100
+echo Dashboard URL: http://127.0.0.1:8110
 echo.
 cd /d "%~dp0"
 py -3.12 app.py

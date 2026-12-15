@@ -554,37 +554,95 @@ class DeepParityEngine:
         self.functional.append({"test_name": f"{name} ({ctx['new_url']})", "target_page": ctx["new_url"], "status": status, "evidence": ev})
 
     # ---------- catalog filters (applications page) ----------
-    _FILTER_SEL = ('[data-filter], .filter button, .filters button, .filter a, .filters a, [class*="filter"] button, '
-                   '[class*="filter"] a, .nav-pills button, .nav-pills a, .nav-tabs button, .nav-tabs a, [role=tab]')
+    # Structure-based detection: finds the group of >=3 short clickable labels (button/a/li/label/tab...) that
+    # sits outside nav/header/footer and outside the app cards. Works whatever markup the portal uses.
+    _DETECT_FILTERS_JS = r'''() => {
+      document.querySelectorAll('[data-qa-filter]').forEach(e => e.removeAttribute('data-qa-filter'));
+      const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+      const vis = e => !!(e.getClientRects && e.getClientRects().length) && getComputedStyle(e).visibility !== 'hidden';
+      const cardSel = '.ce_ctshoverbox, .isotope-item, .application, .app-card, [class*="hoverbox"]';
+      const rank = {BUTTON: 0, A: 1, LABEL: 2, INPUT: 3, LI: 4, SPAN: 5, DIV: 6};
+      const cands = Array.from(document.querySelectorAll(
+        'button, a, li, label, [role=tab], [role=button], [data-filter], [data-category], [data-target], .btn, .nav-link, .badge, .chip, span[class*="filter"], div[class*="filter"]'))
+        .filter(e => vis(e) && !e.closest('nav, header, footer, .navbar, .mod_navigation, #header, #footer, .modal, .offcanvas') &&
+                     !e.closest(cardSel) && !e.querySelector('h1,h2,h3,h4,h5,h6') && !e.closest('[class*="breadcrumb"]'))
+        .map(e => ({ e, text: norm(e.innerText || e.textContent || e.value || e.getAttribute('aria-label') || e.getAttribute('title')) }))
+        .filter(c => c.text.length >= 1 && c.text.length <= 40 && !/^https?:/i.test(c.text));
+      const set = new Set(cands.map(c => c.e));
+      const groups = new Map();
+      cands.forEach(c => {
+        let p = c.e.parentElement, best = null;
+        while (p && p !== document.body) {
+          let n = 0;
+          set.forEach(x => { if (p.contains(x)) n++; });
+          if (n >= 3) { best = p; break; }
+          p = p.parentElement;
+        }
+        if (best) { if (!groups.has(best)) groups.set(best, []); groups.get(best).push(c); }
+      });
+      let winner = null, top = -1;
+      groups.forEach((items, anc) => {
+        const texts = new Set(items.map(i => i.text.toLowerCase()));
+        if (texts.size < 3 || texts.size > 25) return;
+        let score = 0;
+        if (Array.from(texts).some(t => /^(all|alle|tout|todos|tous|tutti|all apps)\b/.test(t))) score += 10;
+        if (items.some(i => i.e.hasAttribute('data-filter') || i.e.hasAttribute('data-category') || /filter/i.test(anc.className + ' ' + i.e.className))) score += 6;
+        if (items.every(i => ['BUTTON', 'A', 'LABEL', 'LI', 'INPUT'].includes(i.e.tagName))) score += 2;
+        score -= Math.min(items.length, 25) * 0.05;
+        if (score > top) { top = score; winner = items; }
+      });
+      if (!winner || top < 2) return { labels: [], candidates: cands.slice(0, 15).map(c => c.text) };
+      const byText = new Map();
+      winner.forEach(c => {
+        const k = c.text.toLowerCase();
+        if (!byText.has(k) || (rank[c.e.tagName] ?? 9) < (rank[byText.get(k).e.tagName] ?? 9)) byText.set(k, c);
+      });
+      const labels = [];
+      Array.from(byText.values()).forEach((c, i) => { c.e.setAttribute('data-qa-filter', String(i)); labels.push(c.text); });
+      return { labels, candidates: [] };
+    }'''
 
-    async def _filter_labels(self, page: Page) -> List[str]:
-        loc = page.locator(self._FILTER_SEL)
-        out = []
-        for i in range(min(await loc.count(), 20)):
+    async def _detect_filters(self, page: Page) -> Dict[str, Any]:
+        for frame in [page.main_frame]:
             try:
-                t = (await loc.nth(i).inner_text(timeout=1500)).strip()
-            except Exception:
-                t = ""
-            out.append(re.sub(r"\s+", " ", t))
-        return out
+                return await frame.evaluate(self._DETECT_FILTERS_JS)
+            except Exception as e:
+                return {"labels": [], "candidates": [], "error": str(e)[:120]}
+        return {"labels": [], "candidates": []}
 
     async def compare_catalog_filters(self, page_old: Page, page_new: Page, ctx: Dict[str, Any],
                                       scrape_old, scrape_new, canon_old: Dict[str, str], canon_new: Dict[str, str]):
         """Clicks identical filter buttons on both portals and compares the visible applications and their order."""
         await self.load_page(page_old, ctx["old_url"])
         await self.load_page(page_new, ctx["new_url"])
-        lo, ln = await self._filter_labels(page_old), await self._filter_labels(page_new)
-        new_idx = {_n(t): i for i, t in enumerate(ln) if _n(t)}
-        seen = set()
+        fo, fn = await self._detect_filters(page_old), await self._detect_filters(page_new)
+        lo, ln = fo["labels"], fn["labels"]
+        if not lo or not ln:
+            self.functional.append({
+                "test_name": "Catalog category filters", "target_page": ctx["new_url"], "status": "NOT_TESTED",
+                "evidence": (f"Filter group detected on Old: {_short(lo) or 'none'}; on New: {_short(ln) or 'none'}. "
+                             f"Clickable labels seen (Old): {_short(fo.get('candidates', []), 8)}; (New): {_short(fn.get('candidates', []), 8)}. "
+                             "Not marked PASS or FAIL because the filter group could not be identified on one portal.")
+            })
+            return
+        res = compare_order(lo, ln)
+        if res["missing"]:
+            self._add(ctx, "Catalog Filters", f"Filter(s) missing in New: {_short(res['missing'])}", "HIGH", "MISSING",
+                      _short(lo), _short(ln), f"Old filters: {_short(lo)}. New filters: {_short(ln)}.",
+                      "Add the missing category filter(s).", res["missing"])
+        if res["order_diffs"]:
+            self._add(ctx, "Catalog Filters", "Filter order differs from Old", "MEDIUM", "ORDER_MISMATCH",
+                      _short(lo), _short(ln), _short(res["order_diffs"], 6), "Re-order filters to match Old.", res["order_diffs"])
+
+        new_idx = {_n(t): i for i, t in enumerate(ln)}
         for oi, label in enumerate(lo):
             key = _n(label)
-            if not key or key not in new_idx or key in seen:
+            if key not in new_idx:
                 continue
-            seen.add(key)
             name = f"Catalog filter '{label}'"
             try:
-                await page_old.locator(self._FILTER_SEL).nth(oi).click(timeout=4000)
-                await page_new.locator(self._FILTER_SEL).nth(new_idx[key]).click(timeout=4000)
+                await page_old.locator(f'[data-qa-filter="{oi}"]').first.click(timeout=4000)
+                await page_new.locator(f'[data-qa-filter="{new_idx[key]}"]').first.click(timeout=4000)
                 await page_old.wait_for_timeout(1200)
                 await page_new.wait_for_timeout(1200)
                 vo = [a for a in await scrape_old(page_old) if a.get("visible")]

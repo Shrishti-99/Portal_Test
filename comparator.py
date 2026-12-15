@@ -237,17 +237,8 @@ class PortalComparator:
                 ui_old = await self._audit_minute_ui_features(page_old, self.old_portal_url)
                 ui_new = await self._audit_minute_ui_features(page_new, self.new_portal_url)
 
-                # 6. PHASE 5: Functional Testing
-                fn_tester_new = FunctionalTester(page_new)
+                # 6. PHASE 5: Functional testing runs in the deep parity phase below (both portals, structure-detected).
                 fn_results = []
-                fn_filter_results = await fn_tester_new.test_application_filters(self.new_portal_url + "applications.html")
-                fn_switcher_result = await fn_tester_new.test_view_switcher(self.new_portal_url + "applications.html")
-                fn_search_result = await fn_tester_new.test_search_functionality(self.new_portal_url)
-
-                fn_results.extend(fn_filter_results)
-                fn_results.append(fn_switcher_result)
-                fn_results.append(fn_search_result)
-
                 # 7. PHASE 6: Document & Link Validation
                 doc_validator_new = DocumentValidator(page_new)
                 doc_diffs = await doc_validator_new.compare_documents(disc_old["documents"], disc_new["documents"])

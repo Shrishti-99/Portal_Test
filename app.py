@@ -86,6 +86,6 @@ async def api_compare(req: ComparisonRequest, request: Request):
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8100))
+    port = int(os.environ.get("PORT", 8110))
     print(f"Starting Enterprise Portal Testing Agent on http://127.0.0.1:{port}")
     uvicorn.run("app:app", host="127.0.0.1", port=port, reload=False)
