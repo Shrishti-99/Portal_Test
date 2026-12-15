@@ -132,7 +132,7 @@
             <small class="text-muted"><i class="fa-solid fa-lock me-1"></i> Authorized SSO login execution</small>
         </div>
         <div class="card-body p-4">
-            <form id="compareForm">
+            <form id="compareForm" autocomplete="off">
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label class="form-label fw-bold">
@@ -160,7 +160,7 @@
                         <label class="form-label fw-bold">User Name</label>
                         <div class="input-group">
                             <span class="input-group-text"><i class="fa-solid fa-user"></i></span>
-                            <input type="text" class="form-control" id="username" placeholder="Enter your Portal / SSO username" required>
+                            <input type="text" class="form-control" id="username" autocomplete="off" placeholder="Enter your Portal / SSO username" required>
                         </div>
                     </div>
 
@@ -168,7 +168,7 @@
                         <label class="form-label fw-bold">Password</label>
                         <div class="input-group">
                             <span class="input-group-text"><i class="fa-solid fa-key"></i></span>
-                            <input type="password" class="form-control" id="password" placeholder="Enter your Portal password" required>
+                            <input type="password" class="form-control" id="password" autocomplete="new-password" placeholder="Enter your Portal password" required>
                         </div>
                     </div>
 
@@ -189,6 +189,9 @@
                     </div>
 
                     <div class="col-12 mt-4 text-end">
+                        <button type="button" class="btn btn-outline-secondary btn-lg me-2" onclick="resetAll()">
+                            <i class="fa-solid fa-eraser me-2"></i> Clear All
+                        </button>
                         <button type="submit" class="btn btn-mazda btn-lg" id="btnCompare">
                             <i class="fa-solid fa-play me-2"></i> Execute Migration Validation Suite
                         </button>
@@ -213,7 +216,7 @@
 
         <!-- Clickable KPI Tiles -->
         <div class="row g-3 mb-4">
-            <div class="col-md-2">
+            <div class="col-6 col-md">
                 <div class="kpi-tile tile-pass active-filter" id="tilePass" onclick="switchMainTab('ITEMS', 'PASS')">
                     <div class="kpi-val text-success" id="kpiPassed">0</div>
                     <div class="kpi-label text-success">Parity Matches</div>
@@ -221,7 +224,7 @@
                 </div>
             </div>
 
-            <div class="col-md-2">
+            <div class="col-6 col-md">
                 <div class="kpi-tile tile-missing" id="tileMissing" onclick="switchMainTab('ITEMS', 'DEFECT_MISSING')">
                     <div class="kpi-val text-danger" id="kpiMissing">0</div>
                     <div class="kpi-label text-danger">Missing Items</div>
@@ -229,7 +232,7 @@
                 </div>
             </div>
 
-            <div class="col-md-2">
+            <div class="col-6 col-md">
                 <div class="kpi-tile tile-mismatch" id="tileMismatch" onclick="switchMainTab('ITEMS', 'MISMATCH')">
                     <div class="kpi-val text-warning" id="kpiMismatches">0</div>
                     <div class="kpi-label text-warning">Mismatched URLs</div>
@@ -237,7 +240,7 @@
                 </div>
             </div>
 
-            <div class="col-md-2">
+            <div class="col-6 col-md">
                 <div class="kpi-tile tile-error" id="tileErrors" onclick="switchMainTab('ERRORS', 'ALL')">
                     <div class="kpi-val" style="color: #6f42c1;" id="kpiErrors">0</div>
                     <div class="kpi-label" style="color: #6f42c1;">Runtime Errors</div>
@@ -245,7 +248,15 @@
                 </div>
             </div>
 
-            <div class="col-md-2">
+            <div class="col-6 col-md">
+                <div class="kpi-tile" style="border-left-color: #fd7e14;" id="tileDeep" onclick="switchMainTab('DEEP', 'ALL')">
+                    <div class="kpi-val" style="color: #fd7e14;" id="kpiDeep">0</div>
+                    <div class="kpi-label" style="color: #fd7e14;">Detailed Parity</div>
+                    <div class="kpi-sub">Buttons, Columns, Order</div>
+                </div>
+            </div>
+
+            <div class="col-6 col-md">
                 <div class="kpi-tile tile-ui" id="tileUI" onclick="switchMainTab('UI', 'ALL')">
                     <div class="kpi-val text-dark" id="kpiUI">0</div>
                     <div class="kpi-label text-dark">UI Discrepancies</div>
@@ -253,7 +264,7 @@
                 </div>
             </div>
 
-            <div class="col-md-2">
+            <div class="col-6 col-md">
                 <div class="kpi-tile" style="border-left-color: #0d6efd;" id="tileDefects" onclick="switchMainTab('DEFECTS', 'ALL')">
                     <div class="kpi-val text-primary" id="kpiDefects">0</div>
                     <div class="kpi-label text-primary">Defect Register</div>
@@ -269,6 +280,11 @@
                     <li class="nav-item">
                         <button class="nav-link active" id="tabBtnItems" onclick="switchMainTab('ITEMS', 'ALL')">
                             <i class="fa-solid fa-list-check me-1"></i> Features & Applications
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" id="tabBtnDeep" onclick="switchMainTab('DEEP', 'ALL')">
+                            <i class="fa-solid fa-magnifying-glass-chart me-1"></i> Detailed Parity (Buttons / Columns / Order)
                         </button>
                     </li>
                     <li class="nav-item">
@@ -299,6 +315,42 @@
                 </ul>
             </div>
             <div class="card-body p-4">
+
+                <!-- Tab: Detailed Parity -->
+                <div id="sectionDeep" style="display: none;">
+                    <div class="row g-2 align-items-center mb-3">
+                        <div class="col-md-4">
+                            <input type="text" class="form-control" id="deepSearch" placeholder="Filter by page, area, item..." oninput="renderDeep()">
+                        </div>
+                        <div class="col-md-3">
+                            <select class="form-select" id="deepArea" onchange="renderDeep()"><option value="ALL">All Areas</option></select>
+                        </div>
+                        <div class="col-md-3">
+                            <select class="form-select" id="deepStatus" onchange="renderDeep()">
+                                <option value="ISSUES">Differences only</option>
+                                <option value="ALL">Including new additions</option>
+                                <option value="ADDED">New additions only</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2 text-end"><span class="badge bg-secondary" id="deepCount">0</span></div>
+                    </div>
+                    <div class="small text-muted mb-2" id="deepCoverage"></div>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 8%;">ID</th>
+                                    <th style="width: 13%;">Area</th>
+                                    <th style="width: 24%;">Finding</th>
+                                    <th style="width: 17%;">Old Portal</th>
+                                    <th style="width: 17%;">New Portal</th>
+                                    <th style="width: 21%;">Pages (open in browser)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="deepTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
 
                 <!-- Tab 1: Features & Applications -->
                 <div id="sectionItems">
@@ -508,10 +560,51 @@
 let fullReportData = null;
 let currentItemStatusFilter = 'ALL';
 let detailModalInstance = null;
+let runController = null;
+
+const DEFAULTS = {
+    old_portal_url: 'https://portal.mazdaeur.com/mme/',
+    new_portal_url: 'https://mme.portal.mazdaeur.com/'
+};
+
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// Wipes every trace of a previous run (data, rendered tables, filters, tabs, form fields, in-flight request).
+function resetAll() {
+    if (runController) { runController.abort(); runController = null; }
+    fullReportData = null;
+    currentItemStatusFilter = 'ALL';
+    ['itemsTableBody','defectTableBody','pageMatrixBody','errorsContainer','tableUIBody','tableFunctionalBody','deepTableBody','readinessGateBanner']
+        .forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+    ['kpiPassed','kpiMissing','kpiMismatches','kpiErrors','kpiUI','kpiDefects','kpiDeep']
+        .forEach(id => { const el = document.getElementById(id); if (el) el.innerText = '0'; });
+    document.getElementById('searchFilter').value = '';
+    document.getElementById('statusFilterSelect').value = 'ALL';
+    document.getElementById('deepSearch').value = '';
+    document.getElementById('deepArea').innerHTML = '<option value="ALL">All Areas</option>';
+    document.getElementById('deepStatus').value = 'ISSUES';
+    document.getElementById('deepCoverage').innerText = '';
+    document.getElementById('resultsSection').style.display = 'none';
+    document.getElementById('loader').style.display = 'none';
+    document.getElementById('compareForm').style.display = 'block';
+    document.getElementById('old_portal_url').value = DEFAULTS.old_portal_url;
+    document.getElementById('new_portal_url').value = DEFAULTS.new_portal_url;
+    document.getElementById('username').value = '';
+    document.getElementById('password').value = '';
+    document.getElementById('test_mode').value = 'FULL';
+    document.getElementById('headless').checked = true;
+    switchMainTab('ITEMS', 'ALL');
+    try { sessionStorage.clear(); localStorage.clear(); } catch (e) {}
+}
 
 document.addEventListener('DOMContentLoaded', () => {
     detailModalInstance = new bootstrap.Modal(document.getElementById('itemDetailModal'));
+    resetAll();
 });
+
+// Back/forward cache or browser form-restore must never bring back old results.
+window.addEventListener('pageshow', e => { if (e.persisted) resetAll(); });
+window.addEventListener('beforeunload', () => { if (runController) runController.abort(); });
 
 document.getElementById('compareForm').addEventListener('submit', async function(e) {
     e.preventDefault();
@@ -523,36 +616,53 @@ document.getElementById('compareForm').addEventListener('submit', async function
     const test_mode = document.getElementById('test_mode').value;
     const headless = document.getElementById('headless').checked;
 
+    // Start every run from a clean slate: nothing from a previous country may remain.
+    fullReportData = null;
+    document.getElementById('resultsSection').style.display = 'none';
+    document.getElementById('searchFilter').value = '';
+    document.getElementById('statusFilterSelect').value = 'ALL';
+    document.getElementById('deepSearch').value = '';
+    document.getElementById('deepStatus').value = 'ISSUES';
+    switchMainTab('ITEMS', 'ALL');
+
     document.getElementById('compareForm').style.display = 'none';
     document.getElementById('loader').style.display = 'block';
-    document.getElementById('resultsSection').style.display = 'none';
+
+    runController = new AbortController();
+    const myController = runController;
 
     try {
         const res = await fetch('/api/compare', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ old_portal_url, new_portal_url, username, password, test_mode, headless })
+            body: JSON.stringify({ old_portal_url, new_portal_url, username, password, test_mode, headless }),
+            signal: myController.signal,
+            cache: 'no-store'
         });
 
         if (!res.ok) {
-            const err = await res.json();
+            const err = await res.json().catch(() => ({}));
             throw new Error(err.detail || 'Test execution failed');
         }
 
         const data = await res.json();
+        if (myController !== runController) return;
         fullReportData = data;
         renderReport(data);
 
     } catch (err) {
-        alert('Validation Error: ' + err.message);
+        if (err.name !== 'AbortError') alert('Validation Error: ' + err.message);
     } finally {
-        document.getElementById('loader').style.display = 'none';
-        document.getElementById('compareForm').style.display = 'block';
+        if (myController === runController) {
+            runController = null;
+            document.getElementById('loader').style.display = 'none';
+            document.getElementById('compareForm').style.display = 'block';
+        }
     }
 });
 
 function switchMainTab(tabName, statusFilter) {
-    const tabs = ['ITEMS', 'DEFECTS', 'PAGES', 'ERRORS', 'UI', 'FUNCTIONAL'];
+    const tabs = ['ITEMS', 'DEEP', 'DEFECTS', 'PAGES', 'ERRORS', 'UI', 'FUNCTIONAL'];
     tabs.forEach(t => {
         const sec = document.getElementById('section' + t.charAt(0) + t.slice(1).toLowerCase());
         const btn = document.getElementById('tabBtn' + t.charAt(0) + t.slice(1).toLowerCase());
@@ -705,7 +815,56 @@ function renderReport(data) {
         `;
     });
 
+    renderDeepInit(data);
     applyItemFilter();
+}
+
+function renderDeepInit(data) {
+    const findings = data.deep_parity_findings || [];
+    const s = data.summary || {};
+    document.getElementById('kpiDeep').innerText = findings.filter(f => f.status !== 'ADDED').length;
+    const areas = [...new Set(findings.map(f => f.area))].sort();
+    document.getElementById('deepArea').innerHTML = '<option value="ALL">All Areas</option>' + areas.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
+    document.getElementById('deepCoverage').innerText =
+        `Element-level comparison executed on ${s.deep_pages_tested || 0} of ${s.deep_pages_planned || 0} mapped page pair(s). Pages that could not be loaded are reported as BLOCKED, never as passed.`;
+    renderDeep();
+}
+
+function renderDeep() {
+    const body = document.getElementById('deepTableBody');
+    body.innerHTML = '';
+    if (!fullReportData) return;
+    const term = document.getElementById('deepSearch').value.toLowerCase().trim();
+    const area = document.getElementById('deepArea').value;
+    const st = document.getElementById('deepStatus').value;
+    const rows = (fullReportData.deep_parity_findings || []).filter(f => {
+        if (st === 'ISSUES' && f.status === 'ADDED') return false;
+        if (st === 'ADDED' && f.status !== 'ADDED') return false;
+        if (area !== 'ALL' && f.area !== area) return false;
+        const hay = (f.check + ' ' + f.area + ' ' + f.old_value + ' ' + f.new_value + ' ' + f.page_old + ' ' + f.explanation).toLowerCase();
+        return !term || hay.includes(term);
+    });
+    document.getElementById('deepCount').innerText = rows.length + ' shown';
+    if (rows.length === 0) {
+        body.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">No findings for the selected filter.</td></tr>';
+        return;
+    }
+    const sevClass = { HIGH: 'bg-danger', MEDIUM: 'bg-warning text-dark', LOW: 'bg-info text-dark', INFO: 'bg-success' };
+    rows.forEach(f => {
+        const items = (f.items || []).length ? `<details class="mt-1"><summary class="small text-primary">All ${f.items.length} item(s)</summary><ul class="small mb-0">${f.items.map(i => '<li>' + esc(i) + '</li>').join('')}</ul></details>` : '';
+        body.innerHTML += `
+            <tr class="${f.status === 'ADDED' ? '' : (f.severity === 'HIGH' ? 'table-danger' : '')}">
+                <td class="font-monospace small">${esc(f.id)}</td>
+                <td><span class="badge ${sevClass[f.severity] || 'bg-secondary'} mb-1">${esc(f.severity)}</span><div class="small">${esc(f.area)}</div></td>
+                <td><div class="fw-semibold">${esc(f.check)}</div><div class="small text-muted">${esc(f.explanation)}</div>${items}</td>
+                <td class="small">${esc(f.old_value)}</td>
+                <td class="small text-danger">${esc(f.new_value)}</td>
+                <td class="small">
+                    <a href="${esc(f.page_old)}" target="_blank" rel="noopener">Old page <i class="fa-solid fa-arrow-up-right-from-square small"></i></a><br>
+                    <a href="${esc(f.page_new)}" target="_blank" rel="noopener">New page <i class="fa-solid fa-arrow-up-right-from-square small"></i></a>
+                </td>
+            </tr>`;
+    });
 }
 
 function applyItemFilter() {

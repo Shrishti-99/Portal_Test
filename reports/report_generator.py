@@ -29,13 +29,31 @@ class ReportGenerator:
         mismatches: List[Dict[str, Any]],
         document_diffs: List[Dict[str, Any]],
         functional_results: List[Dict[str, Any]],
-        readiness: Dict[str, Any]
+        readiness: Dict[str, Any],
+        deep_findings: List[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Combines all validation findings into a structured, auditable enterprise report."""
+        deep_findings = deep_findings or []
         
         # Build Defect Register
         defect_register = []
         defect_counter = 1
+
+        for f in deep_findings:
+            if f["status"] == "ADDED":
+                continue
+            defect_register.append({
+                "defect_id": f["id"],
+                "title": f"{f['area']}: {f['check']}",
+                "category": f["area"],
+                "severity": "CRITICAL" if f["severity"] == "HIGH" else f["severity"],
+                "old_url": f["page_old"],
+                "new_url": f["page_new"],
+                "expected": f["old_value"],
+                "actual": f["new_value"],
+                "steps_to_reproduce": f"Open {f['page_old']} and {f['page_new']} and compare: {f['explanation']}",
+                "recommended_fix": f["recommendation"]
+            })
 
         for item in missing_items:
             defect_register.append({
@@ -107,5 +125,6 @@ class ReportGenerator:
             "mismatched_targets": mismatches,
             "document_diffs": document_diffs,
             "functional_results": functional_results,
+            "deep_parity_findings": deep_findings,
             "summary": summary
         }

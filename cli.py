@@ -49,11 +49,12 @@ async def main():
     s = report["summary"]
     print("\n" + "=" * 60)
     print("REGRESSION PARITY TEST SUMMARY:")
-    print(f"  Parity Matches (Identical):        {s['passed_identical']}")
-    print(f"  Regressions (Missing in New):      {s['regressions_missing']}  <-- CRITICAL DEFECTS")
-    print(f"  Mismatches (Different Target):     {s['mismatches']}")
-    print(f"  New Additions (New in New Portal): {s['new_additions']}")
-    print(f"  Runtime Errors Detected:           {s['total_errors']}")
+    print(f"  Parity Matches (Identical):        {s['identical_count']}")
+    print(f"  Regressions (Missing in New):      {s['missing_count']}  <-- CRITICAL DEFECTS")
+    print(f"  Mismatches (Different Target):     {s['mismatch_count']}")
+    print(f"  Detailed Parity Differences:       {s['deep_parity_count']}")
+    print(f"  New Additions (New in New Portal): {s['addition_count']}")
+    print(f"  Runtime Errors Detected:           {s['error_count']}")
     print("=" * 60)
 
 

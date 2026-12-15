@@ -20,11 +20,23 @@ class ReadinessGate:
         summary: Dict[str, Any],
         missing_items: List[Dict[str, Any]],
         errors: List[Dict[str, Any]],
-        coverage_metrics: Dict[str, Any]
+        coverage_metrics: Dict[str, Any],
+        deep_findings: List[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Evaluates overall production readiness against non-negotiable release criteria."""
         gate_status = "READY FOR PRODUCTION"
         blocking_reasons = []
+        deep_findings = deep_findings or []
+
+        high = [f for f in deep_findings if f.get("severity") == "HIGH" and f.get("status") in ("MISSING", "COLUMN_MISSING", "DIFFERENT")]
+        if high:
+            gate_status = "NOT READY FOR PRODUCTION"
+            blocking_reasons.append(f"{len(high)} detailed parity defect(s) (missing buttons/columns/fields or wrong behavior) vs the Old Portal.")
+        not_tested = [f for f in deep_findings if f.get("status") in ("BLOCKED", "NOT_TESTED")]
+        if not_tested:
+            if gate_status == "READY FOR PRODUCTION":
+                gate_status = "VALIDATION INCOMPLETE"
+            blocking_reasons.append(f"{len(not_tested)} detailed check(s) could not be executed (NOT TESTED).")
 
         # Gate 1: Authentication Integrity
         if not summary.get("old_auth_success") or not summary.get("new_auth_success"):

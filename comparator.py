@@ -20,6 +20,7 @@ from playwright.async_api import async_playwright
 from core.auth_manager import AuthManager
 from core.discovery_engine import DiscoveryEngine
 from core.mapping_engine import MappingEngine
+from core.deep_parity import DeepParityEngine, catalog_order_findings
 from core.document_validator import DocumentValidator
 from core.functional_tester import FunctionalTester
 from core.ui_comparator import UIComparator
@@ -96,10 +97,16 @@ class PortalComparator:
         try:
             await page.goto(apps_url, wait_until="domcontentloaded", timeout=45000)
             await page.wait_for_timeout(2500)
+            return await self._scrape_applications(page, apps_url)
+        except Exception:
+            return []
 
+    async def _scrape_applications(self, page, apps_url: str) -> List[Dict[str, Any]]:
+        try:
             return await page.evaluate('''(pageUrl) => {
                 const apps = [];
                 const seen = new Set();
+                const isVisible = e => !!(e && e.getClientRects().length) && getComputedStyle(e).opacity !== '0' && getComputedStyle(e).display !== 'none';
 
                 // Strategy 1: Container based (Old Portal .ce_ctshoverbox / .isotope-item)
                 document.querySelectorAll('.ce_ctshoverbox, .isotope-item, .application, .app-card, [class*="hoverbox"]').forEach(box => {
@@ -114,7 +121,7 @@ class PortalComparator:
                         const key = a.href.toLowerCase();
                         if (!seen.has(key)) {
                             seen.add(key);
-                            apps.push({ title, acronym, direct_url: a.href, source_page: pageUrl });
+                            apps.push({ title, acronym, direct_url: a.href, source_page: pageUrl, visible: isVisible(box) });
                         }
                     }
                 });
@@ -131,7 +138,7 @@ class PortalComparator:
                         const key = a.href.toLowerCase();
                         if (!seen.has(key)) {
                             seen.add(key);
-                            apps.push({ title, acronym, direct_url: a.href, source_page: pageUrl });
+                            apps.push({ title, acronym, direct_url: a.href, source_page: pageUrl, visible: isVisible(a) });
                         }
                     }
                 });
@@ -213,8 +220,8 @@ class PortalComparator:
                 auth_new = await self.auth_manager.authenticate(page_new, self.new_portal_url)
 
                 # 2. PHASE 2: Recursive Discovery
-                disc_engine_old = DiscoveryEngine(self.old_portal_url, max_depth=2, max_pages=15)
-                disc_engine_new = DiscoveryEngine(self.new_portal_url, max_depth=2, max_pages=15)
+                disc_engine_old = DiscoveryEngine(self.old_portal_url, max_depth=3, max_pages=40)
+                disc_engine_new = DiscoveryEngine(self.new_portal_url, max_depth=3, max_pages=40)
 
                 disc_old = await disc_engine_old.crawl(page_old)
                 disc_new = await disc_engine_new.crawl(page_new)
@@ -279,6 +286,7 @@ class PortalComparator:
                     if log_url and len(log_url) > 5: new_indexed[log_url] = a
 
                 matched_new = set()
+                matched_pairs = []
 
                 for old_app in apps_old:
                     t_norm = self._normalize_text(old_app["title"])
@@ -288,6 +296,7 @@ class PortalComparator:
                     matched = new_indexed.get(t_norm) or new_indexed.get(a_norm) or new_indexed.get(log_old)
 
                     if matched:
+                        matched_pairs.append((old_app, matched))
                         matched_new.add(self._normalize_text(matched["title"]))
                         log_new = self.normalize_logical_url(matched["direct_url"], is_old_portal=False)
                         direct_old = old_app["direct_url"]
@@ -374,6 +383,46 @@ class PortalComparator:
                         new_additions.append(item)
                         detailed_items.append(item)
 
+                # 9b. DEEP element-level parity (buttons, columns, ordering, sorting, filters, iframes)
+                deep = DeepParityEngine()
+                catalog_order_findings(deep, apps_old, apps_new, matched_pairs, self.old_portal_url, self.new_portal_url)
+
+                canon_old = {p[0]["direct_url"]: f"app{i}" for i, p in enumerate(matched_pairs)}
+                canon_new = {p[1]["direct_url"]: f"app{i}" for i, p in enumerate(matched_pairs)}
+                apps_ctx = {
+                    "old_url": self.old_portal_url + "applications.html",
+                    "new_url": self.new_portal_url + "applications.html"
+                }
+                await deep.compare_catalog_filters(
+                    page_old, page_new, apps_ctx,
+                    lambda pg: self._scrape_applications(pg, apps_ctx["old_url"]),
+                    lambda pg: self._scrape_applications(pg, apps_ctx["new_url"]),
+                    canon_old, canon_new
+                )
+
+                priority = ("applications", "manual", "guide", "document", "publisher", "download")
+                pairs_to_test = [m for m in mapped_pages if m["status"] == "MAPPED" and m.get("new_url")]
+                pairs_to_test.sort(key=lambda m: 0 if any(k in m["old_url"].lower() for k in priority) else 1)
+                deep_pages_tested = 0
+                for m in pairs_to_test[:30]:
+                    print(f"[DEEP] Comparing {m['old_url']} <-> {m['new_url']}")
+                    try:
+                        r = await deep.compare_page_pair(page_old, page_new, m["old_url"], m["new_url"])
+                        deep_pages_tested += 1 if r.get("tested") else 0
+                    except Exception as e:
+                        deep.findings.append({
+                            "page_old": m["old_url"], "page_new": m["new_url"], "area": "Deep Parity",
+                            "check": "Deep comparison aborted", "severity": "MEDIUM", "status": "NOT_TESTED",
+                            "old_value": "-", "new_value": "-", "explanation": f"Comparison could not complete: {str(e)[:200]}",
+                            "recommendation": "Re-run; investigate if repeated.", "items": []
+                        })
+
+                deep_findings = [f for f in deep.findings if f["status"] != "ADDED"]
+                deep_additions = [f for f in deep.findings if f["status"] == "ADDED"]
+                for i, f in enumerate(deep.findings, 1):
+                    f["id"] = f"PAR-{i:03d}"
+                fn_results.extend(deep.functional)
+
                 # 9. Minute UI Discrepancies
                 ui_discrepancies = []
                 if ui_old.get("has_search_box") != ui_new.get("has_search_box"):
@@ -428,7 +477,10 @@ class PortalComparator:
                     "mismatch_count": len(mismatched_targets),
                     "error_count": len(errors_new),
                     "ui_discrepancy_count": len(ui_discrepancies),
-                    "addition_count": len(new_additions)
+                    "deep_parity_count": len(deep_findings),
+                    "deep_pages_tested": deep_pages_tested,
+                    "deep_pages_planned": min(len(pairs_to_test), 30),
+                    "addition_count": len(new_additions) + len(deep_additions)
                 }
 
                 coverage_metrics = {
@@ -437,7 +489,7 @@ class PortalComparator:
                 }
 
                 readiness = self.readiness_gate.evaluate_readiness(
-                    summary, missing_items, errors_new, coverage_metrics
+                    summary, missing_items, errors_new, coverage_metrics, deep_findings
                 )
 
                 # Assemble Full Report
@@ -452,7 +504,8 @@ class PortalComparator:
                     mismatches=mismatched_targets,
                     document_diffs=doc_diffs,
                     functional_results=fn_results,
-                    readiness=readiness
+                    readiness=readiness,
+                    deep_findings=deep.findings
                 )
 
             finally:
