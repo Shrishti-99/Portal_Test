@@ -4,7 +4,7 @@ echo ========================================================
 echo Starting Mazda Portal Comparison Agent Web Dashboard...
 echo ========================================================
 echo.
-echo Dashboard URL: http://127.0.0.1:8110
+echo The dashboard URL is printed below (first free port from 8110).
 echo.
 cd /d "%~dp0"
 py -3.12 app.py

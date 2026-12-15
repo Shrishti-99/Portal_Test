@@ -5,6 +5,7 @@ Provides Web UI and REST API for automated portal testing and regression compari
 
 import asyncio
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Optional
@@ -85,7 +86,15 @@ async def api_compare(req: ComparisonRequest, request: Request):
         raise HTTPException(status_code=500, detail=f"Comparison execution failed: {str(e)}")
 
 
+def _free_port(start: int) -> int:
+    for port in range(start, start + 50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise RuntimeError("No free port found")
+
+
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8110))
-    print(f"Starting Enterprise Portal Testing Agent on http://127.0.0.1:{port}")
+    port = _free_port(int(os.environ.get("PORT", 8110)))
+    print(f"Starting Enterprise Portal Testing Agent on http://127.0.0.1:{port}", flush=True)
     uvicorn.run("app:app", host="127.0.0.1", port=port, reload=False)

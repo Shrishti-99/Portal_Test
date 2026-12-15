@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from playwright.async_api import Page
 
+from core.visual_language import check_hover, check_language
 MAX_LIST = 400
 
 EXTRACT_JS = r'''() => {
@@ -218,6 +219,9 @@ class DeepParityEngine:
     def __init__(self):
         self.findings: List[Dict[str, Any]] = []
         self.functional: List[Dict[str, Any]] = []
+        self.lang_reported: set = set()
+        self.hover_done: set = set()
+        self.pairs_compared = 0
 
     # ---------- page loading / extraction ----------
     async def load_page(self, page: Page, url: str) -> Tuple[Optional[int], Optional[str]]:
@@ -452,6 +456,9 @@ class DeepParityEngine:
         if pairs:
             await self.test_sorting(page_old, page_new, pairs, ctx)
         await self.test_refresh(page_old, page_new, fo, fn, ctx)
+        await check_language(self, page_old, page_new, ctx)
+        await check_hover(self, page_old, page_new, ctx, include_menus=self.pairs_compared < 2)
+        self.pairs_compared += 1
         return {"tested": True, "findings": len(self.findings) - before, "iframes_old": fo["frames"], "iframes_new": fn["frames"]}
 
     # ---------- interactive checks ----------

@@ -28,7 +28,7 @@ class ReadinessGate:
         blocking_reasons = []
         deep_findings = deep_findings or []
 
-        high = [f for f in deep_findings if f.get("severity") == "HIGH" and f.get("status") in ("MISSING", "COLUMN_MISSING", "DIFFERENT")]
+        high = [f for f in deep_findings if f.get("severity") == "HIGH" and f.get("status") in ("MISSING", "COLUMN_MISSING", "DIFFERENT", "LANGUAGE_MISMATCH")]
         if high:
             gate_status = "NOT READY FOR PRODUCTION"
             blocking_reasons.append(f"{len(high)} detailed parity defect(s) (missing buttons/columns/fields or wrong behavior) vs the Old Portal.")
