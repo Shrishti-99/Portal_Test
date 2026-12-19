@@ -44,6 +44,7 @@ class MappingEngine:
         for np in new_pages:
             norm_p = self._normalize_path(np["url"], self.new_market)
             new_by_norm_path[norm_p] = np
+        old_norms = {self._normalize_path(op["url"], self.old_market) for op in old_pages}
 
         for op in old_pages:
             old_norm = self._normalize_path(op["url"], self.old_market)
@@ -70,6 +71,9 @@ class MappingEngine:
             highest_score = 0.0
 
             for np in new_pages:
+                # A new page whose route already matches another old page is that page's counterpart, not ours.
+                if self._normalize_path(np["url"], self.new_market) in old_norms:
+                    continue
                 new_title = np.get("title", "")
                 new_h1 = (np.get("headings", [{}])[0].get("text", "") if np.get("headings") else "")
 

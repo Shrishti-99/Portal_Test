@@ -4,4 +4,8 @@ __pycache__/
 .venv/
 *.json
 !package*.json
+!config/*.json
+runs/
+.sessions/
+.pytest_cache/
 .DS_Store

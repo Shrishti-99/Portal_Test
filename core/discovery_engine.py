@@ -6,9 +6,12 @@ Maintains an authoritative discovery manifest.
 """
 
 import asyncio
-from typing import Dict, List, Set, Any, Optional
+import re
+from typing import Callable, Dict, List, Set, Any, Optional
 from urllib.parse import urlparse, urljoin, urldefrag
 from playwright.async_api import Page, BrowserContext
+
+from core.stability import wait_for_stable
 
 
 class DiscoveryEngine:
@@ -17,13 +20,20 @@ class DiscoveryEngine:
         base_url: str,
         max_depth: int = 3,
         max_pages: int = 40,
-        page_timeout_ms: int = 30000
+        page_timeout_ms: int = 30000,
+        only_paths: Optional[List[str]] = None,
+        on_page: Optional[Callable[[int, int, str], None]] = None,
+        label: str = ""
     ):
         self.base_url = base_url.rstrip("/") + "/"
         self.parsed_base = urlparse(self.base_url)
         self.max_depth = max_depth
         self.max_pages = max_pages
         self.page_timeout_ms = page_timeout_ms
+        self.only_paths = only_paths  # TARGETED mode: crawl exactly these pages, no link following
+        self.on_page = on_page
+        self.label = label
+        self.truncated = False
 
         self.visited_urls: Set[str] = set()
         self.manifest: List[Dict[str, Any]] = []
@@ -50,6 +60,17 @@ class DiscoveryEngine:
         if parsed.hostname != self.parsed_base.hostname:
             return None
 
+        # Never follow logout links: they would end the session mid-run and make every later page look broken.
+        if re.search(r"log-?out|sign-?out", parsed.path, re.IGNORECASE):
+            return None
+
+        # Stay inside the portal's own path (e.g. /mme/), not sibling apps on the same host such as /explorer.
+        base_path = self.parsed_base.path.rstrip("/")
+        if base_path and not (parsed.path.rstrip("/") == base_path or parsed.path.startswith(base_path + "/")):
+            return None
+
+        # Query-string variants (?view=list, ?redirect=...) are views of the same page, not separate pages.
+        clean_url = parsed._replace(query="").geturl()
         return clean_url.rstrip("/") or "/"
 
     async def _expand_interactive_menus(self, page: Page):
@@ -88,10 +109,21 @@ class DiscoveryEngine:
         }
 
         try:
-            resp = await page.goto(current_url, wait_until="domcontentloaded", timeout=self.page_timeout_ms)
+            resp = None
+            for attempt in (1, 2):  # one retry absorbs transient timeouts that would otherwise look like missing pages
+                try:
+                    resp = await page.goto(current_url, wait_until="domcontentloaded", timeout=self.page_timeout_ms)
+                    break
+                except Exception:
+                    if attempt == 2:
+                        raise
             if resp:
                 page_entry["status"] = resp.status
-            await page.wait_for_timeout(1000)
+            await wait_for_stable(page, 6000)
+            if urlparse(page.url).hostname != self.parsed_base.hostname:
+                page_entry["status"] = 401
+                page_entry["error"] = f"Redirected away from the portal to {urlparse(page.url).hostname} (session lost?)"
+                return page_entry
             await self._expand_interactive_menus(page)
 
             page_entry["title"] = await page.title()
@@ -119,6 +151,18 @@ class DiscoveryEngine:
 
                 return { headings, allLinks, interactive };
             }''')
+
+            # The document library is often an iframe file manager: collect links from embedded frames too.
+            for frame in page.frames:
+                if frame == page.main_frame or not frame.url or frame.url == "about:blank":
+                    continue
+                try:
+                    extracted["allLinks"].extend(await frame.evaluate(
+                        """() => Array.from(document.querySelectorAll('a[href]')).map(a => ({
+                            text: (a.innerText || a.textContent || '').trim().replace(/\\s+/g, ' '), href: a.href, target: a.target || ''
+                        })).filter(l => l.href && !l.href.startsWith('javascript:'))"""))
+                except Exception:
+                    continue
 
             page_entry["headings"] = extracted.get("headings", [])
             page_entry["interactive_elements"] = extracted.get("interactive", {})
@@ -161,21 +205,30 @@ class DiscoveryEngine:
 
     async def crawl(self, page: Page) -> Dict[str, Any]:
         """Executes recursive breadth-first crawl of the portal."""
-        queue: List[tuple[str, int]] = [(self.base_url, 0)]
-        self.visited_urls.add(self.base_url)
-
-        # Always include key standard portal pages if not discovered automatically
-        initial_targets = ["applications.html", "user-manuals.html", "ordering-guides.html", "publisher.html", "sitemap.html"]
-        for target in initial_targets:
-            target_url = urljoin(self.base_url, target)
-            if target_url not in self.visited_urls:
-                queue.append((target_url, 1))
-                self.visited_urls.add(target_url)
+        queue: List[tuple[str, int]] = []
+        if self.only_paths is not None:
+            for path in self.only_paths:
+                url = urljoin(self.base_url, path.lstrip("/")) if not path.startswith("http") else path
+                if url not in self.visited_urls:
+                    self.visited_urls.add(url)
+                    queue.append((url, self.max_depth))  # at max depth: no link following
+        else:
+            queue.append((self.base_url, 0))
+            self.visited_urls.add(self.base_url)
+            self.visited_urls.add(self.base_url.rstrip("/"))  # links to the home page usually omit the trailing slash
+            # Always include key standard portal pages if not discovered automatically
+            initial_targets = ["applications.html", "user-manuals.html", "ordering-guides.html", "publisher.html", "sitemap.html"]
+            for target in initial_targets:
+                target_url = urljoin(self.base_url, target)
+                if target_url not in self.visited_urls:
+                    queue.append((target_url, 1))
+                    self.visited_urls.add(target_url)
 
         while queue and len(self.manifest) < self.max_pages:
             current_url, depth = queue.pop(0)
 
-            print(f"[DISCOVERY] Crawling ({len(self.manifest) + 1}/{self.max_pages}) [Depth {depth}]: {current_url}")
+            if self.on_page:
+                self.on_page(len(self.manifest) + 1, min(self.max_pages, len(self.manifest) + 1 + len(queue)), current_url)
             page_entry = await self.inspect_single_page(page, current_url, depth)
             self.manifest.append(page_entry)
 
@@ -186,8 +239,10 @@ class DiscoveryEngine:
                         self.visited_urls.add(next_url)
                         queue.append((next_url, depth + 1))
 
+        self.truncated = bool(queue)
         return {
             "base_url": self.base_url,
+            "truncated": self.truncated,
             "total_pages_discovered": len(self.manifest),
             "pages": self.manifest,
             "total_documents_discovered": len(self.discovered_documents),

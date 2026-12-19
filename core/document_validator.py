@@ -13,11 +13,18 @@ from playwright.async_api import Page, APIRequestContext
 
 
 class DocumentValidator:
-    def __init__(self, page: Page):
-        self.page = page
+    MAX_DOCUMENTS = 60
 
-    async def validate_resource(self, resource_url: str) -> Dict[str, Any]:
+    DOC_EXTENSIONS = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".csv")
+
+    def __init__(self, page: Page, ignore_tls_errors: bool = False, page_old: Optional[Page] = None):
+        self.page = page          # authenticated New-portal page
+        self.page_old = page_old  # authenticated Old-portal page (its session cookies are for a different host)
+        self.ignore_tls_errors = ignore_tls_errors
+
+    async def validate_resource(self, resource_url: str, page: Optional[Page] = None) -> Dict[str, Any]:
         """Validates an individual document or download link using the active authenticated browser context."""
+        page = page or self.page
         result = {
             "url": resource_url,
             "status": 0,
@@ -30,8 +37,11 @@ class DocumentValidator:
         }
 
         try:
-            # Use Playwright's request API with the existing browser session cookies
-            response = await self.page.request.get(resource_url, timeout=30000, ignore_https_errors=True)
+            # Use Playwright's request API with the existing browser session cookies; retry once on network errors
+            try:
+                response = await page.request.get(resource_url, timeout=30000, ignore_https_errors=self.ignore_tls_errors)
+            except Exception:
+                response = await page.request.get(resource_url, timeout=30000, ignore_https_errors=self.ignore_tls_errors)
             result["status"] = response.status
             headers = response.headers
 
@@ -42,6 +52,10 @@ class DocumentValidator:
                 result["content_length"] = 0
 
             if response.status == 200:
+                path = resource_url.split("?")[0].lower()
+                if path.endswith(self.DOC_EXTENSIONS) and "text/html" in result["content_type"].lower():
+                    result["error"] = "Returned an HTML page instead of the file (likely a login redirect)"
+                    return result
                 result["accessible"] = True
                 body = await response.body()
                 result["content_length"] = len(body)
@@ -69,17 +83,37 @@ class DocumentValidator:
     ) -> List[Dict[str, Any]]:
         """Compares documents between Old and New Portals and classifies differences."""
         diff_report = []
-        new_by_name = {d["name"].strip().lower(): d for d in new_docs}
 
-        for od in old_docs:
-            name_key = od["name"].strip().lower()
-            old_val = await self.validate_resource(od["url"])
+        def key_of(d: Dict[str, Any]) -> str:
+            return d["name"].strip().lower()
 
-            if name_key in new_by_name:
-                nd = new_by_name[name_key]
+        def file_of(d: Dict[str, Any]) -> str:
+            return d["url"].split("?")[0].rstrip("/").split("/")[-1].lower()
+
+        new_by_name = {key_of(d): d for d in new_docs}
+        new_by_file = {file_of(d): d for d in new_docs if file_of(d)}
+        seen = set()
+
+        for od in old_docs[: self.MAX_DOCUMENTS]:
+            name_key = key_of(od)
+            if (name_key, od["url"]) in seen:
+                continue
+            seen.add((name_key, od["url"]))
+            old_val = await self.validate_resource(od["url"], self.page_old)
+            if not old_val["accessible"]:
+                # The baseline itself is broken, so a missing counterpart is not a regression.
+                diff_report.append({
+                    "document_name": od["name"], "old_url": od["url"], "new_url": None,
+                    "classification": "BASELINE_UNAVAILABLE", "status": "NOT_TESTED",
+                    "details": f"Old portal document could not be fetched ({old_val['error']}), so it cannot be used as a baseline."
+                })
+                continue
+
+            nd = new_by_name.get(name_key) or new_by_file.get(file_of(od))
+            if nd:
                 new_val = await self.validate_resource(nd["url"])
 
-                if new_val["accessible"] and old_val["accessible"]:
+                if new_val["accessible"]:
                     is_identical = (old_val["sha256"] and new_val["sha256"] and old_val["sha256"] == new_val["sha256"])
                     diff_report.append({
                         "document_name": od["name"],
@@ -91,7 +125,7 @@ class DocumentValidator:
                         "new_sha256": new_val["sha256"],
                         "details": "Document accessible and verified on both portals."
                     })
-                elif not new_val["accessible"]:
+                else:
                     diff_report.append({
                         "document_name": od["name"],
                         "old_url": od["url"],

@@ -105,6 +105,14 @@
             background-color: var(--mazda-accent);
             color: #fff;
         }
+        .cmp-scroll { height: 62vh; overflow: auto; border: 1px solid #cbd5e1; background: #e2e8f0; position: relative; }
+        .cmp-scroll img { display: block; }
+        .cmp-fit img { width: 100%; }
+        .cmp-legend { max-height: 120px; overflow: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 8px; background: #fff; margin-bottom: 4px; }
+        .mk { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; text-align: center; color: #fff; border-radius: 9px; font-size: 12px; font-weight: 700; padding: 0 4px; margin-right: 6px; }
+        .bundle-sum { cursor: pointer; }
+        .issue-row td { vertical-align: top; }
+        .issue-accepted { opacity: .55; }
     </style>
 </head>
 <body>
@@ -174,17 +182,39 @@
 
                     <div class="col-md-2">
                         <label class="form-label fw-bold">Testing Mode</label>
-                        <select class="form-select" id="test_mode">
+                        <select class="form-select" id="test_mode" onchange="toggleTargeted()">
                             <option value="FULL" selected>Full Migration Validation</option>
+                            <option value="QUICK">Quick (catalog only)</option>
                             <option value="INCREMENTAL">Incremental Retest</option>
                             <option value="TARGETED">Targeted Scope</option>
                         </select>
                     </div>
 
                     <div class="col-md-2 d-flex align-items-end">
-                        <div class="form-check mb-2">
-                            <input class="form-check-input" type="checkbox" id="headless" checked>
-                            <label class="form-check-label fw-semibold" for="headless">Headless</label>
+                        <div class="form-check mb-2" title="Opens two visible browser windows (OLD and NEW) so you can watch every step.">
+                            <input class="form-check-input" type="checkbox" id="watch_live" checked>
+                            <label class="form-check-label fw-semibold" for="watch_live"><i class="fa-solid fa-eye me-1"></i>Watch live</label>
+                        </div>
+                    </div>
+
+                    <div class="col-12" id="targetedBox" style="display:none;">
+                        <label class="form-label fw-bold">Target pages <small class="text-muted fw-normal">(one per line, relative to the portal root, e.g. <code>user-manuals.html</code>)</small></label>
+                        <textarea class="form-control font-monospace" id="target_paths" rows="3" placeholder="user-manuals.html&#10;ordering-guides.html"></textarea>
+                    </div>
+
+                    <div class="col-12">
+                        <a class="small text-decoration-none" data-bs-toggle="collapse" href="#advancedSettings"><i class="fa-solid fa-gear me-1"></i>Advanced settings</a>
+                        <div class="collapse mt-2" id="advancedSettings">
+                            <div class="row g-3 p-3 border rounded bg-light">
+                                <div class="col-md-2"><label class="form-label small fw-bold">Max pages / portal</label><input type="number" class="form-control form-control-sm" id="max_pages" value="40" min="5" max="300"></div>
+                                <div class="col-md-2"><label class="form-label small fw-bold">Crawl depth</label><input type="number" class="form-control form-control-sm" id="max_depth" value="3" min="1" max="6"></div>
+                                <div class="col-md-2"><label class="form-label small fw-bold">Deep-compared pages</label><input type="number" class="form-control form-control-sm" id="max_deep_pages" value="30" min="1" max="150"></div>
+                                <div class="col-md-2"><label class="form-label small fw-bold">Slow motion (ms)</label><input type="number" class="form-control form-control-sm" id="slow_mo_ms" value="0" min="0" max="2000" step="50"></div>
+                                <div class="col-md-4"><label class="form-label small fw-bold">Expected languages <small class="text-muted fw-normal">(e.g. hu, en)</small></label><input type="text" class="form-control form-control-sm" id="languages" placeholder="optional"></div>
+                                <div class="col-md-4"><div class="form-check"><input class="form-check-input" type="checkbox" id="confirm_findings" checked><label class="form-check-label small" for="confirm_findings">Confirm findings (re-run each once; drops flaky ones)</label></div></div>
+                                <div class="col-md-4"><div class="form-check"><input class="form-check-input" type="checkbox" id="reuse_session"><label class="form-check-label small" for="reuse_session">Reuse saved SSO sessions</label></div></div>
+                                <div class="col-md-4"><div class="form-check"><input class="form-check-input" type="checkbox" id="ignore_tls_errors"><label class="form-check-label small text-danger" for="ignore_tls_errors">Ignore TLS certificate errors (not recommended)</label></div></div>
+                            </div>
                         </div>
                     </div>
 
@@ -201,11 +231,16 @@
         </div>
     </div>
 
-    <!-- Loader -->
+    <!-- Live progress -->
     <div class="card loader-box" id="loader">
-        <div class="spinner-border text-danger mb-3" style="width: 3.5rem; height: 3.5rem;" role="status"></div>
-        <h4>Executing Enterprise Portal Migration Validation...</h4>
-        <p class="text-muted mb-0">Running recursive discovery, route mapping, document integrity checks, functional button tests, and production gate evaluation.</p>
+        <div class="d-flex justify-content-between align-items-center mb-2 text-start">
+            <h5 class="mb-0"><span class="spinner-border spinner-border-sm text-danger me-2" role="status"></span>
+                <span id="loaderPhase">Starting...</span></h5>
+            <button type="button" class="btn btn-sm btn-outline-danger" onclick="cancelRun()"><i class="fa-solid fa-stop me-1"></i>Cancel run</button>
+        </div>
+        <div class="progress mb-2" style="height: 14px;"><div class="progress-bar progress-bar-striped progress-bar-animated bg-danger" id="loaderBar" style="width: 0%">0%</div></div>
+        <p class="small text-muted text-start mb-2" id="loaderHint"></p>
+        <pre id="loaderLog" class="text-start small bg-dark text-light rounded p-2 mb-0" style="height: 240px; overflow-y: auto; white-space: pre-wrap;"></pre>
     </div>
 
     <!-- Results Section -->
@@ -249,10 +284,10 @@
             </div>
 
             <div class="col-6 col-md">
-                <div class="kpi-tile" style="border-left-color: #fd7e14;" id="tileDeep" onclick="switchMainTab('DEEP', 'ALL')">
+                <div class="kpi-tile" style="border-left-color: #fd7e14;" id="tileDeep" onclick="switchMainTab('ISSUES')">
                     <div class="kpi-val" style="color: #fd7e14;" id="kpiDeep">0</div>
                     <div class="kpi-label" style="color: #fd7e14;">Detailed Parity</div>
-                    <div class="kpi-sub">Buttons, Columns, Order</div>
+                    <div class="kpi-sub" id="kpiDeepSub">Buttons, Columns, Order</div>
                 </div>
             </div>
 
@@ -278,13 +313,18 @@
             <div class="card-header bg-white p-2">
                 <ul class="nav nav-pills" id="reportTabs">
                     <li class="nav-item">
-                        <button class="nav-link active" id="tabBtnItems" onclick="switchMainTab('ITEMS', 'ALL')">
+                        <button class="nav-link active" id="tabBtnIssues" onclick="switchMainTab('ISSUES')">
+                            <i class="fa-solid fa-flag me-1"></i> Issues (start here)
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" id="tabBtnItems" onclick="switchMainTab('ITEMS', 'ALL')">
                             <i class="fa-solid fa-list-check me-1"></i> Features & Applications
                         </button>
                     </li>
                     <li class="nav-item">
                         <button class="nav-link" id="tabBtnDeep" onclick="switchMainTab('DEEP', 'ALL')">
-                            <i class="fa-solid fa-magnifying-glass-chart me-1"></i> Detailed Parity (Buttons / Columns / Order)
+                            <i class="fa-solid fa-magnifying-glass-chart me-1"></i> All raw findings
                         </button>
                     </li>
                     <li class="nav-item">
@@ -353,7 +393,26 @@
                 </div>
 
                 <!-- Tab 1: Features & Applications -->
-                <div id="sectionItems">
+                <!-- Tab 0: Issues (grouped, ranked) -->
+                <div id="sectionIssues">
+                    <div class="alert alert-info small mb-3" id="triageHeadline"></div>
+                    <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+                        <input type="text" class="form-control form-control-sm" style="max-width:260px" id="issueSearch" placeholder="Search issues..." oninput="renderIssues()">
+                        <select class="form-select form-select-sm w-auto" id="issueClass" onchange="renderIssues()">
+                            <option value="ALL">All kinds</option>
+                            <option value="REGRESSION">Likely regressions</option>
+                            <option value="REVIEW">To review</option>
+                            <option value="DESIGN">Design changes</option>
+                            <option value="SITEWIDE">Site-wide only</option>
+                        </select>
+                        <div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="issueShowAccepted" onchange="renderIssues()"><label class="form-check-label small" for="issueShowAccepted">Show accepted</label></div>
+                        <button class="btn btn-sm btn-outline-dark ms-auto" onclick="openCompare(0)"><i class="fa-solid fa-image me-1"></i>Compare screenshots</button>
+                        <button class="btn btn-sm btn-outline-secondary" onclick="exportIssuesCsv()"><i class="fa-solid fa-file-csv me-1"></i>Export CSV</button>
+                    </div>
+                    <div id="issuesBody"></div>
+                </div>
+
+                <div id="sectionItems" style="display: none;">
                     <div class="row g-2 align-items-center mb-3">
                         <div class="col-md-5">
                             <input type="text" class="form-control" id="searchFilter" placeholder="Filter by application title or URL..." oninput="applyItemFilter()">
@@ -475,6 +534,35 @@
 
 </div>
 
+<!-- Side-by-side screenshot comparison -->
+<div class="modal fade" id="compareModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-fullscreen">
+    <div class="modal-content">
+      <div class="modal-header py-2 flex-wrap gap-2">
+        <h6 class="modal-title mb-0"><i class="fa-solid fa-image me-2"></i>Screenshot comparison</h6>
+        <select class="form-select form-select-sm w-auto" id="cmpPage" onchange="renderCompare()"></select>
+        <button class="btn btn-sm btn-outline-secondary" onclick="cmpStep(-1)" title="Previous page"><i class="fa-solid fa-chevron-left"></i></button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="cmpStep(1)" title="Next page"><i class="fa-solid fa-chevron-right"></i></button>
+        <select class="form-select form-select-sm w-auto" id="cmpZoom" onchange="renderCompare()">
+            <option value="fit">Fit width</option><option value="full">100% size</option>
+        </select>
+        <div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="cmpOverlay" onchange="renderCompare()"><label class="form-check-label small" for="cmpOverlay">Overlay (blend Old over New)</label></div>
+        <input type="range" id="cmpOpacity" min="0" max="100" value="50" style="width:120px" oninput="applyOpacity()" title="Blend: left = New, right = Old">
+        <button type="button" class="btn-close ms-auto" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-2">
+        <div id="cmpIssues" class="small mb-2"></div>
+        <div id="cmpMenus" class="mb-2"></div>
+        <div id="cmpSide" class="row g-2">
+          <div class="col-6"><div class="small fw-bold mb-1"><span class="badge bg-secondary">OLD</span> <span class="text-danger">numbered red outline = missing / different on New</span></div><div id="cmpLegendOld" class="cmp-legend small"></div><div id="cmpOld" class="cmp-scroll"></div></div>
+          <div class="col-6"><div class="small fw-bold mb-1"><span class="badge bg-danger">NEW</span> <span class="text-success">numbered green outline = only on New</span></div><div id="cmpLegendNew" class="cmp-legend small"></div><div id="cmpNew" class="cmp-scroll"></div></div>
+        </div>
+        <div id="cmpOverlayBox" style="display:none;"><div class="cmp-scroll" id="cmpBlend"></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Item Details Modal with Direct Browser Launch Buttons -->
 <div class="modal fade" id="itemDetailModal" tabindex="-1" aria-labelledby="itemDetailModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-centered">
@@ -560,7 +648,8 @@
 let fullReportData = null;
 let currentItemStatusFilter = 'ALL';
 let detailModalInstance = null;
-let runController = null;
+let currentJobId = null;
+let lastEventN = -1;
 
 const DEFAULTS = {
     old_portal_url: 'https://portal.mazdaeur.com/mme/',
@@ -571,10 +660,10 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 
 // Wipes every trace of a previous run (data, rendered tables, filters, tabs, form fields, in-flight request).
 function resetAll() {
-    if (runController) { runController.abort(); runController = null; }
+    if (currentJobId) { navigator.sendBeacon('/api/jobs/' + currentJobId + '/cancel'); currentJobId = null; }
     fullReportData = null;
     currentItemStatusFilter = 'ALL';
-    ['itemsTableBody','defectTableBody','pageMatrixBody','errorsContainer','tableUIBody','tableFunctionalBody','deepTableBody','readinessGateBanner']
+    ['itemsTableBody','defectTableBody','pageMatrixBody','errorsContainer','tableUIBody','tableFunctionalBody','deepTableBody','readinessGateBanner','issuesBody','triageHeadline']
         .forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
     ['kpiPassed','kpiMissing','kpiMismatches','kpiErrors','kpiUI','kpiDefects','kpiDeep']
         .forEach(id => { const el = document.getElementById(id); if (el) el.innerText = '0'; });
@@ -592,8 +681,18 @@ function resetAll() {
     document.getElementById('username').value = '';
     document.getElementById('password').value = '';
     document.getElementById('test_mode').value = 'FULL';
-    document.getElementById('headless').checked = true;
-    switchMainTab('ITEMS', 'ALL');
+    document.getElementById('watch_live').checked = true;
+    document.getElementById('target_paths').value = '';
+    document.getElementById('languages').value = '';
+    document.getElementById('max_pages').value = 40;
+    document.getElementById('max_depth').value = 3;
+    document.getElementById('max_deep_pages').value = 30;
+    document.getElementById('slow_mo_ms').value = 0;
+    document.getElementById('confirm_findings').checked = true;
+    document.getElementById('reuse_session').checked = false;
+    document.getElementById('ignore_tls_errors').checked = false;
+    toggleTargeted();
+    switchMainTab('ISSUES');
     try { sessionStorage.clear(); localStorage.clear(); } catch (e) {}
 }
 
@@ -604,17 +703,82 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Back/forward cache or browser form-restore must never bring back old results.
 window.addEventListener('pageshow', e => { if (e.persisted) resetAll(); });
-window.addEventListener('beforeunload', () => { if (runController) runController.abort(); });
+window.addEventListener('beforeunload', () => { if (currentJobId) navigator.sendBeacon('/api/jobs/' + currentJobId + '/cancel'); });
+
+function toggleTargeted() {
+    document.getElementById('targetedBox').style.display = document.getElementById('test_mode').value === 'TARGETED' ? 'block' : 'none';
+}
+
+function showForm() {
+    document.getElementById('loader').style.display = 'none';
+    document.getElementById('compareForm').style.display = 'block';
+}
+
+async function cancelRun() {
+    if (!currentJobId) return;
+    document.getElementById('loaderPhase').innerText = 'Cancelling...';
+    try { await fetch('/api/jobs/' + currentJobId + '/cancel', { method: 'POST' }); } catch (e) {}
+}
+
+function updateProgress(st, logEl) {
+    document.getElementById('loaderPhase').innerText = st.phase || 'Running';
+    const bar = document.getElementById('loaderBar');
+    bar.style.width = (st.percent || 0) + '%';
+    bar.innerText = (st.percent || 0) + '%';
+    (st.events || []).forEach(ev => {
+        const line = `[${String(ev.t).padStart(6)}s] ${ev.level === 'phase' ? '' : '  '}${ev.message}\n`;
+        logEl.textContent += line;
+        lastEventN = ev.n;
+    });
+    logEl.scrollTop = logEl.scrollHeight;
+}
+
+async function pollJob(jobId) {
+    const logEl = document.getElementById('loaderLog');
+    while (jobId === currentJobId) {
+        let st;
+        try {
+            const res = await fetch(`/api/jobs/${jobId}?after=${lastEventN}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error('Lost contact with the agent server');
+            st = await res.json();
+        } catch (err) {
+            throw err;
+        }
+        if (jobId !== currentJobId) return null;
+        updateProgress(st, logEl);
+        if (st.status === 'done') {
+            const res = await fetch(`/api/jobs/${jobId}/result`, { cache: 'no-store' });
+            if (!res.ok) throw new Error('Could not load the report');
+            return await res.json();
+        }
+        if (st.status === 'failed') throw new Error(st.error || 'Run failed');
+        if (st.status === 'cancelled') return null;
+        await new Promise(r => setTimeout(r, 1000));
+    }
+    return null;
+}
 
 document.getElementById('compareForm').addEventListener('submit', async function(e) {
     e.preventDefault();
 
-    const old_portal_url = document.getElementById('old_portal_url').value.trim();
-    const new_portal_url = document.getElementById('new_portal_url').value.trim();
-    const username = document.getElementById('username').value.trim();
-    const password = document.getElementById('password').value.trim();
-    const test_mode = document.getElementById('test_mode').value;
-    const headless = document.getElementById('headless').checked;
+    const watchLive = document.getElementById('watch_live').checked;
+    const payload = {
+        old_portal_url: document.getElementById('old_portal_url').value.trim(),
+        new_portal_url: document.getElementById('new_portal_url').value.trim(),
+        username: document.getElementById('username').value.trim(),
+        password: document.getElementById('password').value.trim(),
+        test_mode: document.getElementById('test_mode').value,
+        headless: !watchLive,
+        max_pages: parseInt(document.getElementById('max_pages').value, 10) || 40,
+        max_depth: parseInt(document.getElementById('max_depth').value, 10) || 3,
+        max_deep_pages: parseInt(document.getElementById('max_deep_pages').value, 10) || 30,
+        slow_mo_ms: parseInt(document.getElementById('slow_mo_ms').value, 10) || 0,
+        languages: document.getElementById('languages').value.split(',').map(s => s.trim()).filter(Boolean),
+        target_paths: document.getElementById('target_paths').value.split('\n').map(s => s.trim()).filter(Boolean),
+        confirm_findings: document.getElementById('confirm_findings').checked,
+        reuse_session: document.getElementById('reuse_session').checked,
+        ignore_tls_errors: document.getElementById('ignore_tls_errors').checked
+    };
 
     // Start every run from a clean slate: nothing from a previous country may remain.
     fullReportData = null;
@@ -623,49 +787,244 @@ document.getElementById('compareForm').addEventListener('submit', async function
     document.getElementById('statusFilterSelect').value = 'ALL';
     document.getElementById('deepSearch').value = '';
     document.getElementById('deepStatus').value = 'ISSUES';
-    switchMainTab('ITEMS', 'ALL');
+    switchMainTab('ISSUES');
 
     document.getElementById('compareForm').style.display = 'none';
     document.getElementById('loader').style.display = 'block';
-
-    runController = new AbortController();
-    const myController = runController;
+    document.getElementById('loaderLog').textContent = '';
+    document.getElementById('loaderBar').style.width = '0%';
+    document.getElementById('loaderPhase').innerText = 'Starting...';
+    document.getElementById('loaderHint').innerHTML = watchLive
+        ? '<i class="fa-solid fa-eye me-1"></i>Two browser windows opened: <b>OLD portal (grey banner)</b> and <b>NEW portal (red banner)</b>. The banner shows what the agent is doing. Do not close or interact with them. If a login asks for MFA, complete it in the window.'
+        : 'Running in the background (headless).';
+    lastEventN = -1;
 
     try {
-        const res = await fetch('/api/compare', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ old_portal_url, new_portal_url, username, password, test_mode, headless }),
-            signal: myController.signal,
-            cache: 'no-store'
+        const res = await fetch('/api/jobs', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload), cache: 'no-store'
         });
-
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
-            throw new Error(err.detail || 'Test execution failed');
+            const detail = Array.isArray(err.detail) ? err.detail.map(d => d.msg).join('; ') : err.detail;
+            throw new Error(detail || 'Could not start the run');
         }
-
-        const data = await res.json();
-        if (myController !== runController) return;
-        fullReportData = data;
-        renderReport(data);
-
+        const job = await res.json();
+        currentJobId = job.job_id;
+        const myJob = currentJobId;
+        const data = await pollJob(myJob);
+        if (data && myJob === currentJobId) {
+            fullReportData = data;
+            renderReport(data);
+        }
     } catch (err) {
-        if (err.name !== 'AbortError') alert('Validation Error: ' + err.message);
+        alert('Validation Error: ' + err.message);
     } finally {
-        if (myController === runController) {
-            runController = null;
-            document.getElementById('loader').style.display = 'none';
-            document.getElementById('compareForm').style.display = 'block';
-        }
+        currentJobId = null;
+        showForm();
     }
 });
 
+// ---------------------------------------------------------------- Issues (grouped findings)
+const evUrl = f => `/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(f)}`;
+const sevBadge = sv => ({CRITICAL:'bg-danger', HIGH:'bg-danger', MEDIUM:'bg-warning text-dark', LOW:'bg-info text-dark', INFO:'bg-secondary'}[sv] || 'bg-secondary');
+const classBadge = c => ({REGRESSION:'<span class="badge bg-danger">likely regression</span>', REVIEW:'<span class="badge bg-warning text-dark">review</span>', DESIGN:'<span class="badge bg-secondary">design change</span>'}[c] || '');
+
+function triageData() { return (fullReportData && fullReportData.triage) || { issues: [], bundles: [], summary: {} }; }
+
+function recalcBundles() {
+    const t = triageData();
+    t.bundles.forEach(b => {
+        const mine = t.issues.filter(i => i.bundle === b.label);
+        b.accepted_count = mine.filter(i => i.accepted).length;
+        b.all_accepted = b.accepted_count === b.issue_count;
+    });
+}
+
+function renderIssues() {
+    const box = document.getElementById('issuesBody');
+    if (!box || !fullReportData) return;
+    const t = triageData(), sm = t.summary || {};
+    const raw = (fullReportData.deep_parity_findings || []).filter(f => f.status !== 'ADDED').length;
+    const head = (sm.headline || []).map(h => '<li>' + esc(h) + '</li>').join('');
+    document.getElementById('triageHeadline').innerHTML =
+        `<strong>${raw} raw findings &rarr; ${sm.distinct_issues || 0} distinct issues &rarr; ${(t.bundles || []).length} groups.</strong>
+         ${sm.regressions || 0} likely regression(s), ${sm.to_review || 0} to review, ${sm.design_changes || 0} design change(s), ${sm.site_wide || 0} site-wide
+         ${sm.accepted_issues ? `, <span class="text-success">${sm.accepted_issues} accepted as expected</span>` : ''}.
+         ${head ? '<ul class="mb-0 mt-1">' + head + '</ul>' : ''}`;
+
+    const term = document.getElementById('issueSearch').value.toLowerCase().trim();
+    const cls = document.getElementById('issueClass').value;
+    const showAcc = document.getElementById('issueShowAccepted').checked;
+    const keep = i => (showAcc || !i.accepted) &&
+        (cls === 'ALL' || (cls === 'SITEWIDE' ? i.site_wide : i.class === cls)) &&
+        (!term || (i.title + ' ' + i.bundle + ' ' + i.old_value + ' ' + i.new_value + ' ' + i.items.join(' ')).toLowerCase().includes(term));
+
+    const out = [];
+    (t.bundles || []).forEach(b => {
+        const issues = t.issues.filter(i => i.bundle === b.label && keep(i));
+        if (!issues.length) return;
+        const rows = issues.map(i => {
+            const pages = i.pages.map((p, idx) => `<li><a href="${esc(p.page_new)}" target="_blank" rel="noopener">${esc(p.page_new.replace(/^https?:\/\/[^/]+/, '') || '/')}</a>
+                ${p.evidence ? `<a href="#" class="ms-2 small" onclick="openCompareFor('${esc(p.page_new).replace(/'/g, '&#39;')}');return false;">screenshots</a>` : ''}</li>`).join('');
+            const items = (i.items || []).length ? `<details class="small"><summary>${i.items.length} item(s)</summary><ul class="mb-0">${i.items.map(x => '<li>' + esc(x) + '</li>').join('')}</ul></details>` : '';
+            return `<tr class="issue-row ${i.accepted ? 'issue-accepted' : ''}">
+                <td class="font-monospace small">${esc(i.id)}</td>
+                <td><span class="badge ${sevBadge(i.severity)}">${esc(i.severity)}</span><div class="mt-1">${classBadge(i.class)}</div></td>
+                <td><div class="fw-semibold">${esc(i.title)}</div><div class="small text-muted">${esc(i.explanation)}</div>${items}
+                    <details class="small mt-1"><summary>${i.page_count} page(s)${i.site_wide ? ' &middot; <strong>site-wide</strong>' : ''} &middot; ${i.finding_count} raw finding(s)</summary><ul class="mb-0">${pages}</ul></details></td>
+                <td class="small">${esc(i.old_value)}</td><td class="small text-danger">${esc(i.new_value)}</td>
+                <td class="small text-nowrap">
+                    ${i.pages.some(p => p.evidence) ? `<button class="btn btn-sm btn-outline-dark mb-1" onclick="openCompareFor('${esc(i.pages[0].page_new).replace(/'/g, '&#39;')}')"><i class="fa-solid fa-image"></i> View</button><br>` : ''}
+                    ${i.accepted
+                        ? `<button class="btn btn-sm btn-outline-secondary" onclick="setAccepted('${esc(i.key).replace(/'/g, '&#39;')}', false)">Undo expected</button>`
+                        : `<button class="btn btn-sm btn-outline-success" onclick="setAccepted('${esc(i.key).replace(/'/g, '&#39;')}', true)" title="Hide this in all future runs">Mark expected</button>`}
+                </td></tr>`;
+        }).join('');
+        const openAttr = (b.class === 'REGRESSION' && !b.all_accepted && out.length < 3) ? 'open' : '';
+        out.push(`<details class="mb-2 border rounded" ${openAttr}>
+            <summary class="bundle-sum p-2 bg-light d-flex flex-wrap align-items-center gap-2">
+                <span class="badge ${sevBadge(b.severity)}">${esc(b.severity)}</span>
+                <strong>${esc(b.label)}</strong>
+                <span class="text-muted small">${issues.length} issue(s) &middot; ${b.finding_count} raw finding(s) &middot; ${b.site_wide ? 'site-wide' : b.page_count + ' page(s)'}</span>
+                ${classBadge(b.class)}
+                <span class="small text-muted text-truncate" style="max-width:420px">${esc(b.examples.join(', '))}</span>
+                <button class="btn btn-sm btn-outline-success ms-auto" onclick="event.preventDefault();event.stopPropagation();acceptBundle('${esc(b.label).replace(/'/g, '&#39;')}')">Mark all expected</button>
+            </summary>
+            <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>ID</th><th>Severity</th><th>Issue</th><th>Old</th><th>New</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+        </details>`);
+    });
+    box.innerHTML = out.length ? out.join('') : '<div class="alert alert-success mb-0">No issues for the current filter.</div>';
+}
+
+async function setAccepted(key, accept) {
+    const t = triageData();
+    const issue = t.issues.find(i => i.key === key);
+    if (!issue) return;
+    let note = '';
+    if (accept) { note = prompt('Why is this expected? (optional note, shared with the team)', 'Expected change in the new design') ; if (note === null) return; }
+    const res = accept
+        ? await fetch('/api/accepted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, title: issue.title, note }) })
+        : await fetch('/api/accepted?key=' + encodeURIComponent(key), { method: 'DELETE' });
+    if (!res.ok) { alert('Could not save the decision.'); return; }
+    issue.accepted = accept;
+    t.summary.accepted_issues = t.issues.filter(i => i.accepted).length;
+    recalcBundles();
+    renderIssues();
+}
+
+async function acceptBundle(label) {
+    const t = triageData();
+    const mine = t.issues.filter(i => i.bundle === label && !i.accepted);
+    if (!mine.length) return;
+    const note = prompt(`Mark all ${mine.length} issue(s) in "${label}" as expected? Optional note:`, 'Expected change in the new design');
+    if (note === null) return;
+    for (const i of mine) {
+        const res = await fetch('/api/accepted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: i.key, title: i.title, note }) });
+        if (res.ok) i.accepted = true;
+    }
+    t.summary.accepted_issues = t.issues.filter(i => i.accepted).length;
+    recalcBundles();
+    renderIssues();
+}
+
+function exportIssuesCsv() {
+    const t = triageData();
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const rows = [['ID', 'Group', 'Severity', 'Kind', 'Issue', 'Pages', 'Site-wide', 'Old', 'New', 'Recommendation', 'Accepted']];
+    t.issues.forEach(i => rows.push([i.id, i.bundle, i.severity, i.class, i.title, i.pages.map(p => p.page_new).join(' | '), i.site_wide ? 'yes' : 'no', i.old_value, i.new_value, i.recommendation, i.accepted ? 'yes' : 'no']));
+    const blob = new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `issues-${fullReportData.run_id || 'run'}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+// ---------------------------------------------------------------- Side-by-side screenshots
+let compareModal = null;
+
+function openCompare(idx) {
+    const pe = (fullReportData && fullReportData.page_evidence) || [];
+    if (!pe.length) { alert('No screenshots were captured for this run.'); return; }
+    if (!compareModal) compareModal = new bootstrap.Modal(document.getElementById('compareModal'));
+    const sel = document.getElementById('cmpPage');
+    sel.innerHTML = pe.map((p, i) => `<option value="${i}">${esc((p.new_url.replace(/^https?:\/\/[^/]+/, '') || '/'))} &mdash; ${p.findings} finding(s), ${p.marked_old} marked</option>`).join('');
+    sel.value = String(Math.min(Math.max(idx || 0, 0), pe.length - 1));
+    compareModal.show();
+    renderCompare();
+}
+
+function openCompareFor(pageUrl) {
+    const pe = (fullReportData && fullReportData.page_evidence) || [];
+    const i = pe.findIndex(p => p.new_url === pageUrl);
+    openCompare(i >= 0 ? i : 0);
+}
+
+function cmpStep(d) {
+    const sel = document.getElementById('cmpPage');
+    const n = sel.options.length;
+    sel.value = String((parseInt(sel.value, 10) + d + n) % n);
+    renderCompare();
+}
+
+function applyOpacity() {
+    const top = document.getElementById('cmpTopImg');
+    if (top) top.style.opacity = document.getElementById('cmpOpacity').value / 100;
+}
+
+let syncing = false;
+function syncScroll(src, dst) {
+    src.onscroll = () => {
+        if (syncing) return;
+        syncing = true;
+        const r = src.scrollTop / Math.max(1, src.scrollHeight - src.clientHeight);
+        dst.scrollTop = r * Math.max(0, dst.scrollHeight - dst.clientHeight);
+        dst.scrollLeft = src.scrollLeft;
+        requestAnimationFrame(() => { syncing = false; });
+    };
+}
+
+function renderCompare() {
+    const pe = fullReportData.page_evidence;
+    const p = pe[parseInt(document.getElementById('cmpPage').value, 10)];
+    if (!p) return;
+    const fit = document.getElementById('cmpZoom').value === 'fit';
+    const overlay = document.getElementById('cmpOverlay').checked;
+    document.getElementById('cmpSide').style.display = overlay ? 'none' : '';
+    document.getElementById('cmpOverlayBox').style.display = overlay ? '' : 'none';
+    const cls = 'cmp-scroll ' + (fit ? 'cmp-fit' : '');
+    const oldEl = document.getElementById('cmpOld'), newEl = document.getElementById('cmpNew'), blend = document.getElementById('cmpBlend');
+    oldEl.className = cls; newEl.className = cls; blend.className = cls;
+    oldEl.innerHTML = `<img src="${evUrl(p.old)}" alt="Old portal screenshot">`;
+    newEl.innerHTML = `<img src="${evUrl(p.new)}" alt="New portal screenshot">`;
+    blend.innerHTML = `<img src="${evUrl(p.new)}" alt="New"><img id="cmpTopImg" src="${evUrl(p.old)}" alt="Old" style="position:absolute;left:0;top:0;opacity:.5;${fit ? 'width:100%;' : ''}">`;
+    applyOpacity();
+    syncScroll(oldEl, newEl); syncScroll(newEl, oldEl);
+    const legend = (marks, color, emptyText) => marks.length
+        ? marks.map(m => `<div><span class="mk" style="background:${color}">${m.n}</span><strong>${esc(m.label)}</strong> &mdash; ${esc(m.note)}${m.found ? '' : ' <span class="text-muted">(not visible on the page: hidden menu / widget)</span>'}</div>`).join('')
+        : `<span class="text-muted">${emptyText}</span>`;
+    document.getElementById('cmpLegendOld').innerHTML = legend(p.marks_old || [], '#e5002b', 'No element on this page is marked (differences here are not tied to a visible element).');
+    document.getElementById('cmpLegendNew').innerHTML = legend(p.marks_new || [], '#1a9c3c', 'Nothing marked as new-only.');
+    document.getElementById('cmpMenus').innerHTML = (p.menus || []).length
+        ? '<div class="border rounded p-2 bg-light"><div class="small fw-bold mb-1"><i class="fa-solid fa-bars me-1"></i>Dropdown menus that differ (screenshots taken with the menu open)</div>' +
+          p.menus.map(m => `<div class="row g-2 mb-2"><div class="col-12 small fw-semibold">Menu &lsquo;${esc(m.label)}&rsquo;<div class="text-danger fw-normal">${esc(m.summary || '')}</div></div>
+              <div class="col-6"><span class="badge bg-secondary">OLD</span><br><img src="${evUrl(m.old)}" style="max-width:100%;max-height:260px;border:1px solid #cbd5e1" alt="Old menu"></div>
+              <div class="col-6"><span class="badge bg-danger">NEW</span><br><img src="${evUrl(m.new)}" style="max-width:100%;max-height:260px;border:1px solid #cbd5e1" alt="New menu"></div></div>`).join('') + '</div>'
+        : '';
+    const issues = triageData().issues.filter(i => !i.accepted && i.pages.some(pg => pg.page_new === p.new_url));
+    document.getElementById('cmpIssues').innerHTML = issues.length
+        ? `<details><summary><strong>${issues.length} issue(s) on this page</strong> <span class="text-muted">(${p.marked_old || 0} marked on the Old screenshot; the rest have no visible element, e.g. wording, language, hover or hidden items)</span></summary>` +
+          issues.map(i => `<span class="badge ${sevBadge(i.severity)} me-1 mb-1">${esc(i.title.slice(0, 90))}</span>`).join('') + '</details>'
+        : '<span class="text-success"><i class="fa-solid fa-check"></i> No open issues on this page.</span>';
+}
+
 function switchMainTab(tabName, statusFilter) {
-    const tabs = ['ITEMS', 'DEEP', 'DEFECTS', 'PAGES', 'ERRORS', 'UI', 'FUNCTIONAL'];
+    const tabs = ['ISSUES', 'ITEMS', 'DEEP', 'DEFECTS', 'PAGES', 'ERRORS', 'UI', 'FUNCTIONAL'];
+    const idOf = t => (t === 'UI' ? 'UI' : t.charAt(0) + t.slice(1).toLowerCase());
     tabs.forEach(t => {
-        const sec = document.getElementById('section' + t.charAt(0) + t.slice(1).toLowerCase());
-        const btn = document.getElementById('tabBtn' + t.charAt(0) + t.slice(1).toLowerCase());
+        const sec = document.getElementById('section' + idOf(t));
+        const btn = document.getElementById('tabBtn' + idOf(t));
         if (sec) sec.style.display = (t === tabName) ? 'block' : 'none';
         if (btn) btn.classList.toggle('active', t === tabName);
     });
@@ -699,9 +1058,27 @@ function renderReport(data) {
     let blockersHtml = '';
     if ((exec.readiness_blockers || []).length > 0) {
         blockersHtml = '<ul class="mb-0 mt-2">';
-        exec.readiness_blockers.forEach(b => blockersHtml += '<li>' + b + '</li>');
+        exec.readiness_blockers.forEach(b => blockersHtml += '<li>' + esc(b) + '</li>');
         blockersHtml += '</ul>';
     }
+    let limitsHtml = '';
+    if ((exec.limitations || []).length > 0) {
+        limitsHtml = '<div class="small mt-2 text-muted"><strong>Coverage notes:</strong><ul class="mb-0">' +
+            exec.limitations.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul></div>';
+    }
+    let diffHtml = '';
+    const rd = data.run_diff;
+    if (rd) {
+        diffHtml = `<div class="small mt-2"><i class="fa-solid fa-code-compare me-1"></i><strong>Since run ${esc(rd.previous_run_id)}:</strong>
+            <span class="badge bg-danger">${rd.new.length} new</span>
+            <span class="badge bg-success">${rd.resolved.length} resolved</span>
+            <span class="badge bg-secondary">${rd.persistent_count} unchanged</span>
+            ${rd.new.length ? '<details class="mt-1"><summary>New defects</summary><ul class="mb-0">' + rd.new.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></details>' : ''}
+        </div>`;
+    } else if (data.run_id) {
+        diffHtml = '<div class="small mt-2 text-muted">First saved run for this portal pair: nothing to compare with yet.</div>';
+    }
+    const runInfo = data.run_id ? `<div class="small text-muted mt-2">Run ID ${esc(data.run_id)} saved under <code>runs/${esc(data.run_id)}/</code></div>` : '';
 
     gateBox.innerHTML = `
         <div class="alert ${bgClass} p-3 mb-4 shadow-sm border">
@@ -709,8 +1086,8 @@ function renderReport(data) {
                 <div class="d-flex align-items-center">
                     <i class="fa-solid ${icon} fs-2 me-3"></i>
                     <div>
-                        <h5 class="mb-0 fw-bold">PRODUCTION READINESS GATE: ${exec.production_readiness || 'EVALUATING'}</h5>
-                        <p class="mb-0 small">${exec.recommendation || ''}</p>
+                        <h5 class="mb-0 fw-bold">PRODUCTION READINESS GATE: ${esc(exec.production_readiness || 'EVALUATING')}</h5>
+                        <p class="mb-0 small">${esc(exec.recommendation || '')}</p>
                     </div>
                 </div>
                 <span class="badge ${isReady ? 'bg-success' : 'bg-danger'} fs-6 px-3 py-2">
@@ -718,6 +1095,9 @@ function renderReport(data) {
                 </span>
             </div>
             ${blockersHtml}
+            ${limitsHtml}
+            ${diffHtml}
+            ${runInfo}
         </div>
     `;
 
@@ -730,17 +1110,19 @@ function renderReport(data) {
     } else {
         defects.forEach(d => {
             const sevBadge = d.severity === 'CRITICAL' ? 'bg-danger' : (d.severity === 'HIGH' ? 'bg-warning text-dark' : 'bg-info text-dark');
+            const ev = d.evidence && fullReportData && fullReportData.run_id
+                ? `<br><a class="small" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(d.evidence.old)}">Old screenshot</a> · <a class="small" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(d.evidence.new)}">New screenshot</a>` : '';
             defBody.innerHTML += `
                 <tr>
-                    <td class="fw-bold font-monospace">${d.defect_id}</td>
-                    <td><span class="badge ${sevBadge}">${d.severity}</span></td>
-                    <td class="fw-semibold">${d.title}</td>
+                    <td class="fw-bold font-monospace">${esc(d.defect_id)}</td>
+                    <td><span class="badge ${sevBadge}">${esc(d.severity)}</span>${d.confidence === 'CONFIRMED' ? '<div class="small text-success mt-1"><i class="fa-solid fa-check"></i> confirmed</div>' : ''}</td>
+                    <td class="fw-semibold">${esc(d.title)}</td>
                     <td class="small">
-                        <strong>Expected:</strong> ${d.expected}<br>
-                        <strong>Actual:</strong> <span class="text-danger">${d.actual}</span>
+                        <strong>Expected:</strong> ${esc(d.expected)}<br>
+                        <strong>Actual:</strong> <span class="text-danger">${esc(d.actual)}</span>${ev}
                     </td>
-                    <td class="small text-success">${d.recommended_fix}</td>
-                    <td><a href="${d.new_url}" target="_blank" class="btn btn-sm btn-outline-dark">Open</a></td>
+                    <td class="small text-success">${esc(d.recommended_fix)}</td>
+                    <td><a href="${esc(d.new_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark">Open</a></td>
                 </tr>
             `;
         });
@@ -766,20 +1148,23 @@ function renderReport(data) {
     const errBox = document.getElementById('errorsContainer');
     errBox.innerHTML = '';
     const errs = data.errors_in_new || [];
+    const pre = data.errors_preexisting || [];
+    const noteHtml = `<div class="alert alert-secondary small">Only errors that are <strong>new on the candidate portal</strong> are listed as defects. ${pre.length} error(s) also occur on the Old portal (not regressions) and ${(data.summary || {}).noise_ignored_count || 0} third-party/cancelled-request event(s) were ignored. Tune the ignore list in <code>config/ignore_rules.json</code>.${(data.suppressed_unstable_findings || []).length ? ' ' + data.suppressed_unstable_findings.length + ' parity finding(s) did not reproduce on a confirmation re-run and were suppressed.' : ''}</div>`;
     if (errs.length === 0) {
-        errBox.innerHTML = '<div class="alert alert-success">Zero runtime errors or broken links detected.</div>';
+        errBox.innerHTML = noteHtml + '<div class="alert alert-success">Zero new runtime errors or broken links detected.</div>';
     } else {
+        errBox.innerHTML = noteHtml;
         errs.forEach((e, idx) => {
             errBox.innerHTML += `
                 <div class="card mb-3 border border-danger">
                     <div class="card-header bg-danger bg-opacity-10 d-flex justify-content-between align-items-center">
-                        <span class="fw-bold text-danger"><i class="fa-solid fa-bug me-2"></i>Error #${idx + 1}: ${e.type}</span>
-                        <a href="${e.browser_page_url}" target="_blank" class="btn btn-sm btn-danger">Open in Browser <i class="fa-solid fa-arrow-up-right-from-square ms-1"></i></a>
+                        <span class="fw-bold text-danger"><i class="fa-solid fa-bug me-2"></i>Error #${idx + 1}: ${esc(e.type)}${e.count > 1 ? ' (x' + e.count + ')' : ''}</span>
+                        <a href="${esc(e.browser_page_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-danger">Open in Browser <i class="fa-solid fa-arrow-up-right-from-square ms-1"></i></a>
                     </div>
                     <div class="card-body">
-                        <p class="fw-semibold mb-2">${e.human_explanation}</p>
-                        <div class="browser-url-card mb-2"><span class="url-text">${e.browser_page_url}</span></div>
-                        <small class="text-muted"><strong>Reproduction:</strong> ${e.reproduce_guide}</small>
+                        <p class="fw-semibold mb-2">${esc(e.human_explanation)}</p>
+                        <div class="browser-url-card mb-2"><span class="url-text">${esc(e.browser_page_url)}</span></div>
+                        <small class="text-muted"><strong>Reproduction:</strong> ${esc(e.reproduce_guide)}</small>
                     </div>
                 </div>
             `;
@@ -817,12 +1202,17 @@ function renderReport(data) {
 
     renderDeepInit(data);
     applyItemFilter();
+    renderIssues();
+    switchMainTab('ISSUES');
 }
 
 function renderDeepInit(data) {
     const findings = data.deep_parity_findings || [];
     const s = data.summary || {};
-    document.getElementById('kpiDeep').innerText = findings.filter(f => f.status !== 'ADDED').length;
+    const rawCount = findings.filter(f => f.status !== 'ADDED').length;
+    const tsum = (data.triage && data.triage.summary) || {};
+    document.getElementById('kpiDeep').innerText = tsum.active_issues != null ? tsum.active_issues : rawCount;
+    document.getElementById('kpiDeepSub').innerText = tsum.active_issues != null ? `distinct issues (from ${rawCount} raw findings)` : 'Buttons, Columns, Order';
     const areas = [...new Set(findings.map(f => f.area))].sort();
     document.getElementById('deepArea').innerHTML = '<option value="ALL">All Areas</option>' + areas.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
     document.getElementById('deepCoverage').innerText =
@@ -862,6 +1252,8 @@ function renderDeep() {
                 <td class="small">
                     <a href="${esc(f.page_old)}" target="_blank" rel="noopener">Old page <i class="fa-solid fa-arrow-up-right-from-square small"></i></a><br>
                     <a href="${esc(f.page_new)}" target="_blank" rel="noopener">New page <i class="fa-solid fa-arrow-up-right-from-square small"></i></a>
+                    ${f.evidence && fullReportData.run_id ? `<br><a href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(f.evidence.old)}" target="_blank" rel="noopener">Old screenshot</a> · <a href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(f.evidence.new)}" target="_blank" rel="noopener">New screenshot</a>` : ''}
+                    ${f.confidence === 'CONFIRMED' ? '<div class="text-success"><i class="fa-solid fa-check"></i> reproduced</div>' : ''}
                 </td>
             </tr>`;
     });

@@ -9,6 +9,7 @@ Visual State & Language Consistency checks
 
 import colorsys
 import re
+import unicodedata
 from collections import Counter
 from typing import Any, Dict, List, Optional
 
@@ -34,12 +35,34 @@ def lang_name(code: str) -> str:
     return LANG_NAMES.get(code, code)
 
 
+# Short strings in these closely related languages are routinely confused by the detector (Croatian <-> Slovenian/Serbian/German...).
+CONFUSABLE = {
+    "hr": {"sl", "sr", "bs", "sk", "cs", "de", "ro", "pl", "hu", "et", "lt", "lv", "fi", "da", "no", "sv", "nl", "af", "ca", "es", "pt", "it", "fr", "tr"},
+    "sl": {"hr", "sr", "bs", "sk", "cs"}, "cs": {"sk", "sl", "hr", "pl"}, "sk": {"cs", "sl", "hr", "pl"},
+    "da": {"no", "sv"}, "no": {"da", "sv"}, "sv": {"da", "no"}, "es": {"pt", "ca", "it", "gl"}, "pt": {"es", "ca", "gl"},
+}
+ENGLISH_HINT = {
+    "the", "and", "of", "on", "to", "us", "our", "your", "you", "for", "with", "back", "top", "links", "link", "contact", "press",
+    "follow", "recent", "recently", "used", "mostly", "most", "applications", "application", "view", "sort", "sorted", "useful", "legal",
+    "welcome", "home", "search", "settings", "account", "logout", "log", "out", "info", "information", "terms", "privacy", "grid", "list",
+    "download", "downloads", "help", "about", "more", "all", "new", "latest", "news", "show", "hide", "close", "open", "save", "cancel",
+}
+
+
+def _english_like(text: str) -> bool:
+    tokens = [t for t in text.split() if re.search(r"\w", t)]
+    words = re.findall(r"[A-Za-z']+", text.lower())
+    return bool(words) and len(words) == len(tokens) and sum(w in ENGLISH_HINT for w in words) / len(words) >= 0.5
+
+
 # Languages a Mazda portal can plausibly show; rarer detections on short strings are almost always personal names.
 UI_LANGS = set(LANG_NAMES) - {"af", "ca"}
 
 
 def _n(text: str) -> str:
-    return re.sub(r"[\W_]+", "", (text or "").lower())
+    folded = unicodedata.normalize("NFKD", text or "")
+    folded = "".join(c for c in folded if not unicodedata.combining(c)).lower()
+    return re.sub(r"[\W_]+", "", folded)
 
 
 def _parse_color(value: str):
@@ -179,56 +202,73 @@ async def check_language(engine, page_old: Page, page_new: Page, ctx: Dict[str, 
         return
     old, new = await _collect_texts(page_old), await _collect_texts(page_new)
     dom_old, dom_new = _dominant(old["items"]), _dominant(new["items"])
+    html_old = (old["lang"] or "").split("-")[0].lower()
     html_new = (new["lang"] or "").split("-")[0].lower()
     old_texts = {_n(i["text"]) for i in old["items"]}
 
-    if dom_old and dom_new and dom_old != dom_new:
+    # The declared <html lang> is the authority. Statistical detection is unreliable on mixed or short pages
+    # (a Croatian page with a few English headings was judged "English"), so it is only a fallback.
+    if html_old and html_new and html_old != html_new:
+        engine._add(ctx, "Language", f"Declared page language differs: Old is '{old['lang']}', New is '{new['lang']}'", "HIGH", "DIFFERENT",
+                    f"lang='{old['lang']}' ({lang_name(html_old)})", f"lang='{new['lang']}' ({lang_name(html_new)})",
+                    "The <html lang> of the New page differs from the Old page.", "Check the language/locale configuration of the page.")
+    elif not (html_old and html_new) and dom_old and dom_new and dom_old != dom_new:
         engine._add(ctx, "Language", f"Page language differs: Old is {lang_name(dom_old)}, New is {lang_name(dom_new)}", "HIGH", "DIFFERENT",
                     lang_name(dom_old), lang_name(dom_new),
-                    "The dominant language of the New page differs from the Old page.", "Check the language/locale configuration of the page.")
-    if dom_new and html_new and html_new != dom_new:
-        engine._add(ctx, "Language", f"<html lang='{new['lang']}'> does not match the visible language ({lang_name(dom_new)})", "MEDIUM", "DIFFERENT",
-                    "-", f"lang='{new['lang']}' / text is {lang_name(dom_new)}",
-                    "The declared page language disagrees with the displayed text (affects accessibility and translation tools).",
-                    "Set the correct lang attribute.")
+                    "The dominant language of the New page differs from the Old page (no <html lang> to compare).",
+                    "Check the language/locale configuration of the page.")
+    expected = getattr(engine, "expected_languages", [])
+    target_guess = html_new or dom_new
+    if expected and target_guess and target_guess not in expected:
+        engine._add(ctx, "Language", f"Page language {lang_name(target_guess)} is not an expected language ({', '.join(expected)})", "HIGH", "DIFFERENT",
+                    ", ".join(lang_name(l) for l in expected), lang_name(target_guess),
+                    "The language of the New page is not one of the languages selected for this run.",
+                    "Check the language/locale configuration of the page.")
 
-    target = dom_new or html_new or dom_old
+    target = html_new if html_new in UI_LANGS else (dom_old or dom_new or html_new)
     if not target:
         engine.functional.append({"test_name": "Language consistency", "target_page": ctx["new_url"], "status": "INCONCLUSIVE",
                                   "evidence": "Not enough text to determine the page language."})
         return
 
     flagged = 0
+    inherited = 0
     seen_local = set()
     for it in new["items"]:
         text, key = it["text"], _n(it["text"])
-        if not key or key in seen_local:
+        if not key or key in seen_local or key in getattr(engine, "known_names", ()):
             continue
         seen_local.add(key)
         words = text.split()
         lang, prob = _detect(text)
+        if _english_like(text) and target != "en":
+            lang, prob = "en", 1.0  # the detector often calls short English UI strings Estonian/Afrikaans/etc.
         if not lang or lang == target or lang not in UI_LANGS:
             continue
+        if lang != "en" and lang in CONFUSABLE.get(target, set()) and (len(words) <= 4 or prob < 0.99):
+            continue  # short text in a language closely related to the page's own: detector noise, not a translation defect
         need = 0.95 if len(words) == 1 else 0.85
         if prob < need or (len(words) == 1 and len(text) < 8):
+            continue
+        if key in old_texts:  # the Old portal shows the same text: not a migration regression
+            inherited += 1
             continue
         if key in engine.lang_reported:
             continue
         engine.lang_reported.add(key)
         flagged += 1
-        inherited = key in old_texts
         chrome = it["region"] != "content"
         engine._add(
             ctx, "Language", f"Text in {lang_name(lang)} on a {lang_name(target)} page: '{text[:60]}'",
-            "LOW" if inherited else ("HIGH" if chrome else "MEDIUM"), "LANGUAGE_MISMATCH",
-            f"{lang_name(target)} expected" + (" (same text also on Old portal - inherited)" if inherited else " (Old portal does not show this text)"),
+            "HIGH" if chrome else "MEDIUM", "LANGUAGE_MISMATCH",
+            f"{lang_name(target)} expected (Old portal does not show this text)",
             f"{lang_name(lang)}: '{text[:80]}' [{it['region']}{', hidden menu' if it['hidden_menu'] else ''}]",
             f"UI text '{text[:80]}' in the {it['region']} is {lang_name(lang)} (confidence {round(prob * 100)}%) while the page is {lang_name(target)}.",
             "Provide the correct translation for this string.")
     engine.functional.append({
         "test_name": f"Language consistency ({lang_name(target)})", "target_page": ctx["new_url"],
         "status": "FAIL" if flagged else "PASS",
-        "evidence": f"{len(seen_local)} distinct UI strings checked (incl. hidden menus/tooltips); {flagged} not in {lang_name(target)}."})
+        "evidence": f"{len(seen_local)} distinct UI strings checked (incl. hidden menus/tooltips); {flagged} new wrong-language string(s); {inherited} identical to the Old portal (ignored)."})
 
 
 # ---------------------------------------------------------------- hover
@@ -326,7 +366,7 @@ async def _hover_scan(engine, page_old: Page, page_new: Page, ctx: Dict[str, Any
         ch_old, ch_new = _changes(b_old, a_old), _changes(b_new, a_new)
         if ch_old and not ch_new:
             stats["differ"] += 1
-            engine._add(ctx, "Hover State", f"No hover effect on {label}", "MEDIUM", "HOVER_MISSING",
+            engine._add(ctx, "Hover State", f"No hover effect on {label}", "LOW", "HOVER_MISSING",
                         f"On hover: {_describe(b_old, a_old)}", "On hover: no visible change",
                         f"{label} reacts to mouse hover on the Old portal but not on the New portal.",
                         "Add the same :hover style as the Old portal.")
@@ -337,7 +377,7 @@ async def _hover_scan(engine, page_old: Page, page_new: Page, ctx: Dict[str, Any
                     diffs.append(f"{nm}: Old {color_name(a_old[p])} vs New {color_name(a_new[p])}")
             if diffs:
                 stats["differ"] += 1
-                engine._add(ctx, "Hover State", f"Different hover colour on {label}", "MEDIUM", "HOVER_DIFFERENT",
+                engine._add(ctx, "Hover State", f"Different hover colour on {label}", "LOW", "HOVER_DIFFERENT",
                             f"Hover: {_describe(b_old, a_old)}", f"Hover: {_describe(b_new, a_new)}",
                             "Hover colours differ: " + "; ".join(diffs), "Align hover colours with the Old portal.", diffs)
         if b_old["cursor"] == "pointer" and b_new["cursor"] != "pointer":
