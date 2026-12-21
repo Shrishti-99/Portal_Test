@@ -9,3 +9,4 @@ runs/
 .sessions/
 .pytest_cache/
 .DS_Store
+config_runs/

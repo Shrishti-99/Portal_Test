@@ -64,6 +64,21 @@ Other settings (dashboard "Advanced settings" or CLI flags): max pages / crawl d
 - **Language**: short strings in languages closely related to the page's own (Croatian vs Slovenian/German...) are not flagged; short English UI strings are recognised as English.
 - **Honest gate**: partial-scope runs and checks that could not execute can never produce *READY FOR PRODUCTION*.
 
+## Portal configuration agent (SOP: Portal Configuration Migration and Parity)
+Open **/config** (link in the dashboard header). It configures the NEW Contao by comparing it with the OLD Contao, following the SOP, and shows every step live in a visible browser (orange field highlight, OLD/NEW banner) plus a step table with before/after values and evidence screenshots.
+
+| Mode | What it does |
+|---|---|
+| Inventory | Read-only. Lists the configured views (page tree, module list...) on both portals and diffs them. |
+| Propose | Inventory + reads current values and builds the change plan (before/after). Saves nothing. |
+| Apply to test | Applies the plan one change at a time **after your approval of each change** (or an explicit "approve all remaining"). Each change is saved, re-read and verified; a mismatch is restored and stops the run. |
+
+The run is driven by a JSON **manifest** (SOP 15.2): market, environment (`acceptance` or `test` only), ticket, approver, old/new Contao backend URLs, and the changes. Each change edits one record by explicit `do`/`table`/`id` (ids are never guessed) and sets fields as literals, `{"from_source": "<old field>"}`, or `{"value": "...", "widget": "hidden"}` for picker widgets. `compare` fields are only compared with the old portal. "Load SOP starter manifest" gives a template whose ids are deliberately invalid until you fill them in. Missing or conflicting values block the run.
+
+Guardrails: production is rejected; roles/groups/permissions, publication and access fields can never be written; deletion is not possible; role sync, image upload and translation import are **manual steps** the agent only lists; credentials are entered per run and never stored; before-state, after-state and rollbacks are appended to `config_runs/<run>/changelog.jsonl` (git-ignored) with screenshots (backend header masked).
+
+Status: the manifest rules and the plan / approval / read-back / rollback logic are covered by unit tests (`tests/test_contao_config.py`, in-memory backend). The browser driver (`contao_config/driver.py`) follows standard Contao conventions (`?do=..&act=edit&id=..`, `ctrl_<field>`, `save`) but has **not yet been run against a real Contao backend**: do a Propose run first and check the plan against the real forms before any Apply run.
+
 ## Security notes
 - The server binds to `127.0.0.1` only and rejects non-loopback `Host` headers.
 - Portal URLs must be `https://` on `*.mazdaeur.com` (extend with `PORTAL_ALLOWED_HOSTS=example.com,...`).

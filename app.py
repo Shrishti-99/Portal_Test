@@ -20,6 +20,9 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.append(str(BASE_DIR))
 
 from comparator import PortalComparator
+from contao_config.manifest import validate_manifest
+from contao_config.runner import CONFIG_RUNS_DIR, ConfigRunner
+from contao_config.sop import example_manifest
 from core import accepted as accepted_store
 from core.config import RunSettings
 from core.jobs import JobManager
@@ -179,6 +182,117 @@ async def accept_difference(req: AcceptRequest):
 @app.delete("/api/accepted")
 async def revoke_difference(key: str):
     return accepted_store.revoke(key)
+
+
+CONFIG_EVIDENCE_FILE = re.compile(r"^[a-z0-9_\-]+_(before_save|after|after_rollback)\.jpg$")
+CONFIG_RUN_ID = re.compile(r"^cfg-[0-9\-]+$")
+
+
+@app.get("/config", response_class=HTMLResponse)
+async def config_page():
+    page = BASE_DIR / "templates" / "config.html"
+    return HTMLResponse(page.read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"})
+
+
+class ManifestRequest(BaseModel):
+    manifest: dict
+
+
+class ConfigJobRequest(BaseModel):
+    mode: Literal["INVENTORY", "PROPOSE", "APPLY_TEST"] = "PROPOSE"
+    manifest: dict
+    username: str = ""
+    password: SecretStr = SecretStr("")
+    headless: bool = False              # visible browser: the operator watches every step
+    slow_mo_ms: int = Field(250, ge=0, le=2000)
+    manual_login_seconds: int = Field(180, ge=10, le=900)
+
+
+class DecisionRequest(BaseModel):
+    decision: Literal["approve", "skip"]
+
+
+class ApproveAllRequest(BaseModel):
+    confirm: Literal[True]
+
+
+def _validated_manifest(raw: dict):
+    manifest, errors = validate_manifest(raw)
+    if manifest:
+        for label, url in (("Old backend URL", manifest.old_backend_url), ("New backend URL", manifest.new_backend_url)):
+            try:
+                validate_portal_url(url, label)
+            except ValueError as e:
+                errors.append(str(e))
+    return manifest, errors
+
+
+def _config_runner(job_id: str) -> ConfigRunner:
+    job = jobs.get(job_id)
+    if not job or not isinstance(job.comparator, ConfigRunner):
+        raise HTTPException(status_code=404, detail="Unknown configuration job")
+    return job.comparator
+
+
+@app.get("/api/config/example")
+async def config_example():
+    return example_manifest()
+
+
+@app.post("/api/config/validate")
+async def config_validate(req: ManifestRequest):
+    manifest, errors = _validated_manifest(req.manifest)
+    return {"valid": not errors, "errors": errors,
+            "summary": None if not manifest else {"market": manifest.market, "environment": manifest.environment,
+                                                  "changes": len(manifest.changes),
+                                                  "manual": sum(1 for c in manifest.changes if c.manual)}}
+
+
+@app.post("/api/config/jobs")
+async def start_config_job(req: ConfigJobRequest):
+    manifest, errors = _validated_manifest(req.manifest)
+    if errors:
+        raise HTTPException(status_code=400, detail="Manifest is not valid: " + " | ".join(errors[:8]))
+    try:
+        runner = ConfigRunner(
+            manifest, req.mode, req.username.strip(), req.password.get_secret_value(), reporter=ProgressReporter(echo=True),
+            headless=req.headless, slow_mo_ms=req.slow_mo_ms, manual_login_seconds=req.manual_login_seconds)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    job = jobs.start(runner, runner.reporter)
+    return {"job_id": job.id, "run_id": runner.run_id}
+
+
+@app.get("/api/config/jobs/{job_id}/steps")
+async def config_steps(job_id: str):
+    return JSONResponse(_config_runner(job_id).steps_public(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/config/jobs/{job_id}/steps/{step_id}/decision")
+async def config_decision(job_id: str, step_id: str, req: DecisionRequest):
+    if not _config_runner(job_id).decide(step_id, req.decision):
+        raise HTTPException(status_code=409, detail="That step is not waiting for a decision")
+    return {"status": req.decision}
+
+
+@app.post("/api/config/jobs/{job_id}/approve-all")
+async def config_approve_all(job_id: str, req: ApproveAllRequest):
+    runner = _config_runner(job_id)
+    if runner.mode != "APPLY_TEST":
+        raise HTTPException(status_code=409, detail="Only APPLY_TEST runs can be approved")
+    runner.approve_all_remaining()
+    return {"status": "all remaining planned changes approved"}
+
+
+@app.get("/api/config/runs/{run_id}/evidence/{filename}")
+async def config_evidence(run_id: str, filename: str):
+    if not CONFIG_RUN_ID.match(run_id) or not CONFIG_EVIDENCE_FILE.match(filename):
+        raise HTTPException(status_code=404, detail="Not found")
+    path = CONFIG_RUNS_DIR / run_id / "evidence" / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
 def _free_port(start: int) -> int:

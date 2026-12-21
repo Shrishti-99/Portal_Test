@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portal Configuration Agent</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        body { background:#f1f4f8; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; color:#2c3e50; }
+        .header-bar { background:linear-gradient(135deg,#101820,#22272f); color:#fff; padding:1.5rem 0; border-bottom:4px solid #c00; }
+        .card { border:none; border-radius:12px; box-shadow:0 4px 14px rgba(0,0,0,.06); margin-bottom:1.25rem; }
+        .card-header { background:#fff; font-weight:700; border-bottom:1px solid #edf2f7; }
+        textarea#manifest { font-family:SFMono-Regular,Consolas,monospace; font-size:.82rem; min-height:260px; }
+        #log { background:#0f172a; color:#cbd5e1; font:12px/1.5 Consolas,monospace; height:230px; overflow:auto; padding:10px; border-radius:8px; white-space:pre-wrap; }
+        #log .warn { color:#fbbf24; } #log .error { color:#f87171; } #log .phase { color:#38bdf8; font-weight:700; }
+        .step { border-left:5px solid #94a3b8; }
+        .step.s-APPLIED, .step.s-ALREADY_OK, .step.s-VERIFIED { border-left-color:#198754; }
+        .step.s-PLANNED, .step.s-AWAITING_APPROVAL, .step.s-APPLYING { border-left-color:#f59f00; }
+        .step.s-BLOCKED, .step.s-FAILED { border-left-color:#dc3545; }
+        .step.s-MANUAL, .step.s-REVIEW { border-left-color:#6f42c1; }
+        .step.waiting { box-shadow:0 0 0 3px rgba(245,159,0,.45); }
+        .val { font-family:Consolas,monospace; font-size:.85rem; word-break:break-all; }
+        .diff-old { background:#fee2e2; padding:0 4px; border-radius:3px; } .diff-new { background:#dcfce7; padding:0 4px; border-radius:3px; }
+    </style>
+</head>
+<body>
+<div class="header-bar">
+    <div class="container d-flex justify-content-between align-items-center">
+        <div>
+            <h2 class="mb-1"><i class="fa-solid fa-sliders me-2"></i> Portal Configuration Agent</h2>
+            <p class="mb-0 text-white-50">Compares the old Contao with the new one and applies the SOP configuration one verified change at a time.</p>
+        </div>
+        <a href="/" class="btn btn-light btn-sm"><i class="fa-solid fa-arrow-left me-1"></i> Parity testing</a>
+    </div>
+</div>
+
+<div class="container my-4">
+    <div class="alert alert-warning small">
+        <strong>Safety rules (SOP 15.4):</strong> acceptance/test environments only; every change waits for your approval, is saved, then re-read and verified (rolled back on mismatch);
+        the agent never publishes, deletes, changes roles/access, or touches production. Roles, translations upload and image upload stay manual steps.
+    </div>
+
+    <div class="card" id="setupCard">
+        <div class="card-header">1. Manifest and run settings</div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-12">
+                    <div class="d-flex justify-content-between mb-1">
+                        <label class="form-label fw-bold mb-0">Configuration manifest (JSON, SOP 15.2)</label>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="loadExample()">Load SOP starter manifest</button>
+                    </div>
+                    <textarea id="manifest" class="form-control" autocomplete="off" placeholder="Paste your approved manifest here, or load the SOP starter and fill in the real record ids."></textarea>
+                    <div id="validation" class="mt-2 small"></div>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-bold">Mode</label>
+                    <select id="mode" class="form-select">
+                        <option value="INVENTORY">Inventory - read only, diff old vs new</option>
+                        <option value="PROPOSE" selected>Propose - read + plan, saves nothing</option>
+                        <option value="APPLY_TEST">Apply to test - approve each change</option>
+                    </select>
+                </div>
+                <div class="col-md-3"><label class="form-label fw-bold">Contao username</label><input id="username" class="form-control" autocomplete="off" placeholder="blank = sign in yourself in the browser"></div>
+                <div class="col-md-3"><label class="form-label fw-bold">Password</label><input id="password" type="password" class="form-control" autocomplete="new-password"></div>
+                <div class="col-md-3">
+                    <label class="form-label fw-bold">Slow-motion (ms per action)</label>
+                    <input id="slowmo" type="number" class="form-control" value="250" min="0" max="2000">
+                    <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="headless"><label class="form-check-label" for="headless">Hide browser (not recommended)</label></div>
+                </div>
+                <div class="col-12 text-end">
+                    <button class="btn btn-outline-primary me-2" onclick="validateManifest()">Validate manifest</button>
+                    <button class="btn btn-danger" id="startBtn" onclick="startRun()"><i class="fa-solid fa-play me-1"></i> Start</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="live" style="display:none">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>2. Live run <span class="badge bg-secondary ms-2" id="phase">Queued</span></span>
+                <span>
+                    <button class="btn btn-sm btn-warning me-2" id="approveAllBtn" style="display:none" onclick="approveAll()">Approve all remaining planned changes</button>
+                    <button class="btn btn-sm btn-outline-danger" id="stopBtn" onclick="stopRun()">Stop</button>
+                </span>
+            </div>
+            <div class="card-body">
+                <div class="progress mb-3" style="height:10px"><div class="progress-bar bg-danger" id="bar" style="width:0%"></div></div>
+                <div class="alert alert-info py-2 small mb-3" id="watchHint"><i class="fa-solid fa-eye me-1"></i> Watch the browser window: the agent highlights each field in orange as it works and labels the OLD (grey) and NEW (pink) portals.</div>
+                <div id="verdict" class="fw-bold mb-3"></div>
+                <div id="log"></div>
+            </div>
+        </div>
+
+        <div class="card" id="inventoryCard" style="display:none">
+            <div class="card-header">Inventory: old vs new</div>
+            <div class="card-body" id="inventory"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">Steps (SOP order)</div>
+            <div class="card-body" id="steps"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+let jobId = null, lastN = -1, timer = null, runId = null;
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+
+window.addEventListener('pageshow', () => { if (!jobId) { $('manifest').value = ''; $('password').value = ''; $('username').value = ''; } });
+
+function parseManifest() {
+    try { return JSON.parse($('manifest').value); } catch (e) { $('validation').innerHTML = '<span class="text-danger">Not valid JSON: ' + esc(e.message) + '</span>'; return null; }
+}
+
+async function loadExample() {
+    const r = await fetch('/api/config/example', { cache: 'no-store' });
+    $('manifest').value = JSON.stringify(await r.json(), null, 2);
+    validateManifest();
+}
+
+async function validateManifest() {
+    const m = parseManifest(); if (!m) return false;
+    const r = await fetch('/api/config/validate', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ manifest: m }) });
+    const d = await r.json();
+    if (d.valid) {
+        $('validation').innerHTML = `<span class="text-success"><i class="fa-solid fa-circle-check"></i> Valid - market ${esc(d.summary.market)}, ${esc(d.summary.environment)}, ${d.summary.changes} step(s) (${d.summary.manual} manual).</span>`;
+        return true;
+    }
+    $('validation').innerHTML = '<div class="text-danger fw-bold">Blocking errors - nothing can run until these are fixed:</div><ul class="text-danger mb-0">' + d.errors.map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>';
+    return false;
+}
+
+async function startRun() {
+    const m = parseManifest(); if (!m || !(await validateManifest())) return;
+    const mode = $('mode').value;
+    if (mode === 'APPLY_TEST' && !confirm('APPLY_TEST will save approved changes in ' + m.environment + ' Contao (' + m.new_backend_url + '). Each change still asks for your approval first. Continue?')) return;
+    $('startBtn').disabled = true;
+    const r = await fetch('/api/config/jobs', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ mode, manifest: m, username: $('username').value.trim(), password: $('password').value,
+                               headless: $('headless').checked, slow_mo_ms: Number($('slowmo').value) || 0 })
+    });
+    $('password').value = '';
+    if (!r.ok) { const e = await r.json().catch(() => ({})); alert('Could not start: ' + (e.detail || r.status)); $('startBtn').disabled = false; return; }
+    const d = await r.json();
+    jobId = d.job_id; runId = d.run_id; lastN = -1;
+    $('log').innerHTML = ''; $('steps').innerHTML = ''; $('inventory').innerHTML = ''; $('verdict').textContent = '';
+    $('live').style.display = 'block'; $('stopBtn').disabled = false;
+    timer = setInterval(poll, 1000); poll();
+}
+
+async function stopRun() {
+    if (!jobId) return;
+    $('stopBtn').disabled = true;
+    await fetch('/api/jobs/' + jobId + '/cancel', { method: 'POST' });
+}
+
+async function approveAll() {
+    if (!confirm('Approve EVERY remaining planned change without asking again? Each one is still saved, re-read and verified.')) return;
+    await fetch(`/api/config/jobs/${jobId}/approve-all`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ confirm: true }) });
+}
+
+async function decide(stepId, decision) {
+    await fetch(`/api/config/jobs/${jobId}/steps/${encodeURIComponent(stepId)}/decision`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ decision }) });
+    poll();
+}
+
+async function poll() {
+    if (!jobId) return;
+    try {
+        const jr = await (await fetch(`/api/jobs/${jobId}?after=${lastN}`, { cache: 'no-store' })).json();
+        (jr.events || []).forEach(e => {
+            lastN = Math.max(lastN, e.n);
+            const d = document.createElement('div'); d.className = e.level; d.textContent = `[${e.t}s] ${e.message}`; $('log').appendChild(d);
+        });
+        if ((jr.events || []).length) $('log').scrollTop = $('log').scrollHeight;
+        $('phase').textContent = jr.phase; $('bar').style.width = (jr.percent || 0) + '%';
+        const sr = await (await fetch(`/api/config/jobs/${jobId}/steps`, { cache: 'no-store' })).json();
+        renderSteps(sr);
+        if (jr.status !== 'running') {
+            clearInterval(timer); timer = null; $('startBtn').disabled = false; $('stopBtn').disabled = true; $('approveAllBtn').style.display = 'none';
+            if (jr.status === 'failed') $('verdict').innerHTML = '<span class="text-danger">Run failed: ' + esc(jr.error) + '</span>';
+            jobId = null;
+        }
+    } catch (e) { /* transient network error: next poll retries */ }
+}
+
+const BADGE = { APPLIED:'success', ALREADY_OK:'success', PLANNED:'warning text-dark', AWAITING_APPROVAL:'warning text-dark', APPLYING:'warning text-dark',
+                BLOCKED:'danger', FAILED:'danger', SKIPPED:'secondary', MANUAL:'primary', REVIEW:'primary', NOT_RUN:'secondary', INTERRUPTED:'secondary', PENDING:'light text-dark', PLANNING:'info' };
+
+function renderSteps(s) {
+    $('verdict').innerHTML = s.verdict && s.verdict !== 'NOT STARTED' ? '<i class="fa-solid fa-flag-checkered me-1"></i>' + esc(s.verdict) : '';
+    $('approveAllBtn').style.display = (s.mode === 'APPLY_TEST' && s.pending_approval && !s.approve_all) ? 'inline-block' : 'none';
+    const inv = (s.inventory || []);
+    $('inventoryCard').style.display = inv.length ? 'block' : 'none';
+    $('inventory').innerHTML = inv.map(v => v.error ? `<div class="text-danger">${esc(v.view)}: ${esc(v.error)}</div>` : `
+        <div class="mb-3"><strong>${esc(v.view)}</strong> - old ${v.old_count} / new ${v.new_count} record(s)
+        ${list('Missing in new', v.missing_in_new, 'danger')}${list('Only in new', v.extra_in_new, 'primary')}${list('Ambiguous (same label twice - never auto-mapped)', v.ambiguous_labels, 'warning text-dark')}</div>`).join('');
+    $('steps').innerHTML = s.steps.map(st => {
+        const waiting = s.pending_approval === st.id;
+        const fields = st.fields.map(f => `<tr><td class="val">${esc(f.name)}</td><td class="val"><span class="diff-old">${esc(f.before)}</span></td><td class="val"><span class="diff-new">${esc(f.desired)}</span></td><td><span class="badge bg-${f.status === 'VERIFIED' || f.status === 'OK' ? 'success' : (f.status === 'CHANGE' ? 'warning text-dark' : 'danger')}">${esc(f.status)}</span></td></tr>`).join('');
+        const cmp = st.compare.map(c => `<tr><td class="val">${esc(c.field)}</td><td class="val">new: ${esc(c.new)}</td><td class="val">old: ${esc(c.old)}</td><td><span class="badge bg-${c.match ? 'success' : 'primary'}">${c.match ? 'same' : 'differs - review'}</span></td></tr>`).join('');
+        const shots = Object.entries(st.evidence || {}).map(([k, v]) => `<a target="_blank" href="/api/config/runs/${encodeURIComponent(s.run_id)}/evidence/${encodeURIComponent(v)}" class="me-2 small">${esc(k)}</a>`).join('');
+        return `<div class="card step s-${st.status} ${waiting ? 'waiting' : ''} mb-2"><div class="card-body py-2">
+            <div class="d-flex justify-content-between align-items-start">
+                <div><span class="badge bg-dark me-2">SOP ${esc(st.sop)}</span><strong>${esc(st.title)}</strong>
+                    <div class="small text-muted">${st.kind === 'manual' ? 'Manual step' : 'Target ' + esc(st.target) + (st.source ? ' | source ' + esc(st.source) : '')}</div></div>
+                <span class="badge bg-${BADGE[st.status] || 'secondary'}">${esc(st.status)}</span>
+            </div>
+            ${st.message ? `<div class="small mt-1">${esc(st.message)}</div>` : ''}
+            ${st.instructions ? `<div class="small mt-1 text-primary"><i class="fa-solid fa-user me-1"></i>${esc(st.instructions)}</div>` : ''}
+            ${fields ? `<table class="table table-sm mt-2 mb-1"><thead><tr><th>Field</th><th>Before</th><th>After</th><th></th></tr></thead><tbody>${fields}</tbody></table>` : ''}
+            ${cmp ? `<table class="table table-sm mt-1 mb-1"><tbody>${cmp}</tbody></table>` : ''}
+            ${shots ? `<div class="mt-1">Evidence: ${shots}</div>` : ''}
+            ${waiting ? `<div class="mt-2"><button class="btn btn-sm btn-success me-2" onclick="decide('${esc(st.id)}','approve')"><i class="fa-solid fa-check me-1"></i>Approve and apply</button>
+                <button class="btn btn-sm btn-outline-secondary" onclick="decide('${esc(st.id)}','skip')">Skip</button>
+                <span class="small text-muted ms-2">The browser shows the record; changed fields are highlighted.</span></div>` : ''}
+        </div></div>`;
+    }).join('');
+}
+
+function list(title, items, cls) {
+    return items && items.length ? `<div class="small mt-1">${esc(title)}: ${items.map(i => `<span class="badge bg-${cls} me-1">${esc(i)}</span>`).join('')}</div>` : '';
+}
+</script>
+</body>
+</html>
