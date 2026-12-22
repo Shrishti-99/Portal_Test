@@ -10,3 +10,5 @@ runs/
 .pytest_cache/
 .DS_Store
 config_runs/
+.e2e_*
+.full_tests.out
