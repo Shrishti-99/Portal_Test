@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from playwright.async_api import async_playwright
 
-from contao_config.driver import BackendDriver, ContaoError, normalize
+from contao_config.driver import BackendDriver, ContaoError, StaleRecordError, normalize
 from contao_config.manifest import Change, Manifest, ordered_changes
 from core.foreground import announce, install_banner
 from core.progress import ProgressReporter
@@ -28,6 +28,7 @@ CONFIG_RUNS_DIR = BASE_DIR / "config_runs"
 MODES = ("INVENTORY", "PROPOSE", "APPLY_TEST")
 TERMINAL_BAD = {"BLOCKED", "FAILED", "SKIPPED"}
 APPROVAL_TIMEOUT_S = 1800
+IGNORE_SIDE_EFFECTS = {"tstamp", "sorting", "REQUEST_TOKEN"}
 
 
 def _show(value: Any, limit: int = 300) -> str:
@@ -374,6 +375,12 @@ class ConfigRunner:
                          "ticket": self.manifest.ticket, "approver": self.manifest.approver})
         try:
             await drv.open_record(c.target)
+            current = await drv.read_values([f["name"] for f in edits])
+            moved = [f"{f['name']} (planned from '{_show(f['_before'])}', now '{_show(normalize(current[f['name']].get('value')))}')"
+                     for f in edits if normalize(current[f["name"]].get("value")) != f["_before"]]
+            if moved:
+                raise StaleRecordError("The record changed after the plan was made, so nothing was written: " + "; ".join(moved)[:300])
+            snap_before = await self._snapshot(drv)
             await self._announce(drv, f"Step {c.sop}: filling {', '.join(f['name'] for f in edits)}")
             for f in edits:
                 await drv.set_field(f["name"], f["_desired"], f["_widget"])
@@ -383,14 +390,43 @@ class ConfigRunner:
             if errors:
                 raise ContaoError("Contao rejected the save: " + "; ".join(errors)[:300])
             await self._verify(drv, c, edits)
+            side = self._collateral(snap_before, await self._snapshot(drv), {f["name"] for f in edits})
             await self._shot(drv, c.id, "after")
             for f in edits:
                 f["status"] = "VERIFIED"
-            self._set(c.id, "APPLIED", "Saved and verified by re-reading the record")
-            self._changelog({"step": c.id, "event": "after", "values": {f["name"]: f["_desired"] for f in edits}, "verified": True})
+            msg = "Saved and verified by re-reading the record"
+            if side:
+                step["collateral"] = side
+                msg += f". WARNING: {len(side)} other field(s) changed when Contao saved: {', '.join(side[:8])}"
+                self._log(f"Step {c.sop}: {msg}", "warn")
+            self._set(c.id, "APPLIED", msg)
+            self._changelog({"step": c.id, "event": "after", "values": {f["name"]: f["_desired"] for f in edits}, "verified": True,
+                             "collateral": side})
             self._log(f"Step {c.sop} verified.")
+        except StaleRecordError as e:
+            for f in edits:
+                f["status"] = "NOT_WRITTEN"
+            self._set(c.id, "FAILED", str(e))
+            self._changelog({"step": c.id, "event": "stale", "reason": str(e)})
+            self._log(f"Step {c.sop}: {e}", "error")
         except ContaoError as e:
             await self._rollback(drv, c, edits, before_state, str(e))
+
+    @staticmethod
+    async def _snapshot(drv) -> Dict[str, str]:
+        """Values of every field of the open form (side-effect detection); {} when the driver cannot read a whole form."""
+        reader = getattr(drv, "read_form", None)
+        if not reader:
+            return {}
+        try:
+            return {n: normalize(f.get("value")) for n, f in (await reader())["fields"].items()}
+        except ContaoError:
+            return {}
+
+    @staticmethod
+    def _collateral(before: Dict[str, str], after: Dict[str, str], edited: set) -> List[str]:
+        """Fields we did not edit whose stored value differs after the save (Contao hooks / defaults)."""
+        return sorted(n for n, v in after.items() if n in before and n not in edited and n not in IGNORE_SIDE_EFFECTS and before[n] != v)
 
     async def _save_checked(self, drv: BackendDriver, c: Change, edits: List[Dict[str, Any]]) -> List[str]:
         try:

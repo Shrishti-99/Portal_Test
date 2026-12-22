@@ -53,6 +53,47 @@ LIST_JS = r"""() => {
   return out;
 }"""
 
+READ_FORM_JS = r"""() => {
+  const form = document.querySelector('form.tl_edit_form, form[id^="tl_"]');
+  if (!form) return { found: false };
+  const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+  const skip = /^(REQUEST_TOKEN|FORM_SUBMIT|FORM_FIELDS|save|saveNclose|saveNedit|saveNback|saveNcreate|saveNduplicate)$/;
+  const fields = {};
+  form.querySelectorAll('input, select, textarea').forEach(el => {
+    const raw = el.getAttribute('name'); if (!raw) return;
+    const name = raw.replace(/\[\]$/, '');
+    if (skip.test(name)) return;
+    let type = (el.tagName === 'SELECT' ? (el.multiple ? 'select-multiple' : 'select') : (el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text'))).toLowerCase();
+    if (['submit', 'button', 'image', 'reset'].includes(type)) return;
+    const isArray = raw.endsWith('[]');
+    if (isArray && type !== 'select-multiple') type = 'multi';
+    const labelEl = (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')) ||
+      (el.closest('.widget, .tl_box, div') && el.closest('.widget, .tl_box, div').querySelector('h3 label, label'));
+    const legendEl = el.closest('fieldset') && el.closest('fieldset').querySelector('legend');
+    let value;
+    if (type === 'checkbox') value = el.checked ? '1' : '';
+    else if (type === 'radio') value = el.checked ? el.value : null;
+    else if (type === 'select-multiple') value = Array.from(el.selectedOptions).map(o => o.value).join(',');
+    else value = el.value;
+    const prev = fields[name];
+    if (prev) { if (type === 'radio' && value !== null) prev.value = value; return; }
+    fields[name] = {
+      type, value: value === null ? '' : value, readonly: !!(el.readOnly || el.disabled),
+      label: norm(labelEl ? labelEl.textContent : ''), legend: norm(legendEl ? legendEl.textContent : ''),
+      options: el.tagName === 'SELECT' ? Array.from(el.options).map(o => ({ value: o.value, label: norm(o.textContent) })) : []
+    };
+  });
+  const legends = Array.from(form.querySelectorAll('fieldset > legend')).map(l => norm(l.textContent)).filter(Boolean);
+  const btnEls = form.querySelectorAll('button[type="submit"], input[type="submit"], .tl_submit_container button, .tl_submit_container input');
+  const buttons = Array.from(new Set(Array.from(btnEls).map(b => norm(b.value || b.textContent)).filter(Boolean)));
+  return { found: true, fields, legends, buttons };
+}"""
+
+VERSION_JS = r"""() => {
+  const m = (document.body.innerText || '').match(/Contao(?: Open Source CMS)?\s*v?(\d+\.\d+(?:\.\d+)?)/i);
+  return m ? m[1] : '';
+}"""
+
 NAV_JS = r"""() => {
   const scope = Array.from(document.querySelectorAll('#left a[href*="do="], #tmenu a[href*="do="], .tl_navigation a[href*="do="], nav a[href*="do="], #navigation a[href*="do="]'));
   const anchors = scope.length ? scope : Array.from(document.querySelectorAll('a[href*="do="]'));
@@ -86,6 +127,10 @@ class ContaoError(Exception):
     """A condition the agent must not work around (missing control, unexpected page, unsupported widget)."""
 
 
+class StaleRecordError(ContaoError):
+    """The record no longer holds the values the plan was made from: never overwrite, never 'restore'."""
+
+
 def normalize(value: Any) -> str:
     if isinstance(value, bool):
         return "1" if value else ""
@@ -96,6 +141,9 @@ class BackendDriver:
     def __init__(self, page: Page, base_url: str = ""):
         self.page = page
         self.base_url = base_url.rstrip("/")
+        self._credentials: Optional[tuple] = None
+        self._manual_seconds = 180
+        self._relogins = 0
 
     # ---- URLs -------------------------------------------------------------
     def _url(self, do: str, table: Optional[str], rec_id: Optional[int], edit: bool, expand: bool = False) -> str:
@@ -149,6 +197,7 @@ class BackendDriver:
     async def login(self, username: str, password: str, manual_seconds: int = 180, log=None) -> str:
         """Signs in with the entered account, or waits for the operator to sign in (SSO/MFA) in the visible window."""
         log = log or (lambda *_: None)
+        self._credentials, self._manual_seconds = (username, password) if username and password else None, manual_seconds   # memory only
         await self.page.goto(self.base_url, wait_until="domcontentloaded", timeout=60000)
         await self.page.wait_for_timeout(1500)
         if not await self._on_login_screen():
@@ -179,15 +228,30 @@ class BackendDriver:
 
     # ---- navigation -------------------------------------------------------------
     async def _goto(self, url: str):
-        try:
-            resp = await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        except Exception as e:
-            raise ContaoError(f"Could not open {url}: {str(e)[:120]}")
-        if resp and resp.status >= 400:
-            raise ContaoError(f"{url} returned HTTP {resp.status}")
-        await self.page.wait_for_timeout(400)
-        if await self._on_login_screen():
-            raise ContaoError("Backend session expired (login screen shown)")
+        """Opens a backend URL. Retries transient failures (timeouts, 5xx) and re-signs-in once if the session expired."""
+        last = f"Could not open {url}"
+        for attempt in range(3):
+            try:
+                resp = await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            except Exception as e:
+                last = f"Could not open {url}: {str(e)[:120]}"
+                await asyncio.sleep(1 + attempt)
+                continue
+            if resp and resp.status >= 500:
+                last = f"{url} returned HTTP {resp.status}"
+                await asyncio.sleep(1 + attempt)
+                continue
+            if resp and resp.status >= 400:
+                raise ContaoError(f"{url} returned HTTP {resp.status}")
+            await self.page.wait_for_timeout(400)
+            if await self._on_login_screen():
+                if self._relogins >= 2 or not self._credentials:
+                    raise ContaoError("Backend session expired (login screen shown)")
+                self._relogins += 1
+                await self.login(*self._credentials, manual_seconds=self._manual_seconds)
+                continue
+            return
+        raise ContaoError(last)
 
     async def open_record(self, ref: RecordRef):
         await self._goto(self.record_url(ref))
@@ -197,6 +261,18 @@ class BackendDriver:
     async def list_records(self, do: str, table: Optional[str], parent_id: Optional[int], expand: bool = False) -> List[Dict[str, Any]]:
         await self._goto(self._url(do, table, parent_id, edit=False, expand=expand or do == "page"))
         return await self.page.evaluate(LIST_JS)
+
+    async def read_form(self) -> Dict[str, Any]:
+        """Every control of the open edit form: {fields: {name: {type, value, options, label, legend, readonly}}, legends, buttons}."""
+        form = await self.page.evaluate(READ_FORM_JS)
+        if not form.get("found"):
+            raise ContaoError("No edit form is open")
+        return form
+
+    async def version(self) -> str:
+        """Contao version shown on the backend landing page ('' if not shown)."""
+        await self._goto(self.base_url)
+        return await self.page.evaluate(VERSION_JS)
 
     async def list_nav(self) -> List[Dict[str, Any]]:
         """Backend modules shown in the navigation (landing page)."""

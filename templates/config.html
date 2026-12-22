@@ -121,6 +121,18 @@
                                 <div class="col-md-2"><label class="form-label small fw-bold">Slow motion (ms)</label>
                                     <input type="number" class="form-control form-control-sm" id="slow_mo_ms" value="250" min="0" max="2000" step="50"></div>
                                 <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="ignore_tls_errors"><label class="form-check-label small text-danger" for="ignore_tls_errors">Ignore TLS certificate errors (not recommended)</label></div></div>
+                                <div class="col-12">
+                                    <label class="form-label small fw-bold">Sections compared field by field</label>
+                                    <div class="d-flex flex-wrap gap-3">
+                                        <div class="form-check"><input class="form-check-input sec-box" type="checkbox" id="sec_pages" value="pages" checked><label class="form-check-label small" for="sec_pages">Pages</label></div>
+                                        <div class="form-check"><input class="form-check-input sec-box" type="checkbox" id="sec_modules" value="modules" checked><label class="form-check-label small" for="sec_modules">Frontend modules</label></div>
+                                        <div class="form-check"><input class="form-check-input sec-box" type="checkbox" id="sec_articles" value="articles" checked><label class="form-check-label small" for="sec_articles">Articles</label></div>
+                                        <div class="form-check"><input class="form-check-input sec-box" type="checkbox" id="sec_layouts" value="layouts" checked><label class="form-check-label small" for="sec_layouts">Page layouts</label></div>
+                                        <div class="form-check"><input class="form-check-input sec-box" type="checkbox" id="sec_news" value="news-archives"><label class="form-check-label small" for="sec_news">News archives</label></div>
+                                    </div>
+                                </div>
+                                <div class="col-md-3"><label class="form-label small fw-bold">Max records per section</label><input type="number" class="form-control form-control-sm" id="max_records" value="60" min="1" max="300"></div>
+                                <div class="col-md-3"><label class="form-label small fw-bold">Max automatic changes per run</label><input type="number" class="form-control form-control-sm" id="max_changes" value="40" min="1" max="200"></div>
                             </div>
                         </div>
                     </div>
@@ -142,6 +154,7 @@
         </div>
         <div class="progress mb-2" style="height: 14px;"><div class="progress-bar progress-bar-striped progress-bar-animated bg-danger" id="loaderBar" style="width: 0%">0%</div></div>
         <p class="small text-muted text-start mb-2" id="loaderHint"></p>
+        <div id="questionBox" class="approve-box mb-3" style="display:none; border-color:#6f42c1; background:#faf5ff"></div>
         <div id="approveBox" class="approve-box mb-3" style="display:none"></div>
         <div class="row g-3">
             <div class="col-lg-7"><pre id="loaderLog" class="text-start small bg-dark text-light rounded p-2 mb-0" style="height: 300px; overflow-y: auto; white-space: pre-wrap;"></pre></div>
@@ -176,8 +189,14 @@
             <div class="card-body p-4">
                 <div id="sectionItems">
                     <div class="row g-2 align-items-center mb-3">
-                        <div class="col-md-6"><input type="text" class="form-control" id="itemSearch" placeholder="Filter by step, SOP number or message..." oninput="renderItems()"></div>
-                        <div class="col-md-4">
+                        <div class="col-md-4"><input type="text" class="form-control" id="itemSearch" placeholder="Filter by step, SOP number or message..." oninput="renderItems()"></div>
+                        <div class="col-md-3">
+                            <select class="form-select" id="sectionFilter" onchange="renderItems()">
+                                <option value="">All sections</option><option value="pages">Pages</option><option value="modules">Frontend modules</option>
+                                <option value="articles">Articles</option><option value="layouts">Page layouts</option><option value="news-archives">News archives</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
                             <select class="form-select" id="itemFilter" onchange="renderItems()">
                                 <option value="ALL">All items</option><option value="APPLIED">Applied</option><option value="PLANNED">Planned</option>
                                 <option value="ALREADY_OK">Already correct</option><option value="HUMAN">Needs a human</option><option value="PROBLEM">Failed / blocked / skipped</option>
@@ -221,13 +240,15 @@ let jobId = null, lastEventN = -1, report = null, modal = null, lastState = null
 function resetAll() {
     if (jobId) { navigator.sendBeacon('/api/jobs/' + jobId + '/cancel'); jobId = null; }
     report = null; lastState = null;
-    ['itemsBody', 'liveItems', 'loaderLog', 'resultLog', 'verdictBanner', 'approveBox'].forEach(id => { const e = $(id); if (e) { e.innerHTML = ''; e.textContent = ''; } });
-    $('approveBox').style.display = 'none';
+    ['itemsBody', 'liveItems', 'loaderLog', 'resultLog', 'verdictBanner', 'approveBox', 'questionBox'].forEach(id => { const e = $(id); if (e) { e.innerHTML = ''; e.textContent = ''; } });
+    $('approveBox').style.display = 'none'; $('questionBox').style.display = 'none';
     $('resultsSection').style.display = 'none'; $('loader').style.display = 'none'; $('formCard').style.display = 'block';
     $('old_portal_url').value = DEFAULTS.old; $('new_portal_url').value = DEFAULTS.neu;
     ['username', 'password', 'old_backend_url', 'new_backend_url', 'itemSearch'].forEach(id => $(id).value = '');
     $('mode').value = 'APPLY_AUTO'; $('confirm_environment').checked = false; $('watch_live').checked = true;
-    $('slow_mo_ms').value = 250; $('ignore_tls_errors').checked = false; $('itemFilter').value = 'ALL';
+    $('slow_mo_ms').value = 250; $('ignore_tls_errors').checked = false; $('itemFilter').value = 'ALL'; $('sectionFilter').value = '';
+    $('max_records').value = 60; $('max_changes').value = 40;
+    document.querySelectorAll('.sec-box').forEach(b => b.checked = b.value !== 'news-archives');
     modeChanged(); switchTab('Items');
 }
 function modeChanged() {
@@ -254,8 +275,11 @@ $('configForm').addEventListener('submit', async e => {
         username: $('username').value.trim(), password: $('password').value,
         mode, confirm_environment: $('confirm_environment').checked, headless: !watch,
         slow_mo_ms: parseInt($('slow_mo_ms').value, 10) || 0, ignore_tls_errors: $('ignore_tls_errors').checked,
-        old_backend_url: $('old_backend_url').value.trim() || null, new_backend_url: $('new_backend_url').value.trim() || null
+        old_backend_url: $('old_backend_url').value.trim() || null, new_backend_url: $('new_backend_url').value.trim() || null,
+        sections: Array.from(document.querySelectorAll('.sec-box')).filter(b => b.checked).map(b => b.value),
+        max_records: parseInt($('max_records').value, 10) || 60, max_changes: parseInt($('max_changes').value, 10) || 40
     };
+    if (!payload.sections.length) { alert('Select at least one section to compare.'); return; }
     report = null; lastState = null; lastEventN = -1;
     $('resultsSection').style.display = 'none'; $('formCard').style.display = 'none'; $('loader').style.display = 'block';
     $('loaderLog').textContent = ''; $('liveItems').innerHTML = ''; $('approveBox').style.display = 'none';
@@ -308,9 +332,40 @@ async function poll(id) {
     return null;
 }
 
+function renderQuestion(q) {
+    const box = $('questionBox');
+    if (!q) { box.style.display = 'none'; if (box.dataset.qid) { box.dataset.qid = ''; box.innerHTML = ''; } return; }
+    if (box.dataset.qid === q.id) return;          // keep what the operator is typing
+    box.dataset.qid = q.id; box.style.display = 'block';
+    const rows = (q.rows || []).slice(0, 15).map(r => `<tr><td>${esc(r.record)}</td><td class="val"><span class="diff-old">${esc(r.current)}</span></td>${q.kind === 'approval' ? `<td class="val"><span class="diff-new">${esc(r.proposed)}</span></td>` : ''}</tr>`).join('');
+    const more = q.total > 15 ? `<div class="small text-muted">... and ${q.total - 15} more record(s)</div>` : '';
+    let input = '';
+    if (q.kind === 'new-field') {
+        const f = q.field;
+        if (f.type === 'select') input = `<select class="form-select form-select-sm mb-2" id="qValue">${f.options.map(o => `<option value="${esc(o.value)}">${esc(o.label || '(empty)')}</option>`).join('')}</select>`;
+        else if (f.type === 'checkbox') input = `<select class="form-select form-select-sm mb-2" id="qValue"><option value="1">On</option><option value="">Off</option></select>`;
+        else input = `<input class="form-control form-control-sm mb-2" id="qValue" placeholder="Value for '${esc(f.label)}'">`;
+        input = `<label class="small fw-bold">Value to set on all ${q.total} record(s) below${f.legend ? ' (section: ' + esc(f.legend) + ')' : ''}:</label>${input}`;
+    }
+    box.innerHTML = `<div class="fw-bold mb-1"><i class="fa-solid fa-circle-question me-1" style="color:#6f42c1"></i> Your decision is needed - SOP ${esc(q.sop)}: ${esc(q.title)}</div>
+        <div class="small text-muted mb-2">${q.kind === 'new-field' ? 'This field exists only in the new Contao, so there is no old value to copy. Choose a value, or skip.' : 'This is a sensitive or renamed setting. Approve to copy the old portal value shown, or skip.'}</div>
+        <table class="table table-sm mb-2"><thead><tr><th>Record</th><th>Current (new)</th>${q.kind === 'approval' ? '<th>Proposed (from old)</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>${more}
+        ${input}
+        <button class="btn btn-success btn-sm me-2" onclick="answer('${esc(q.id)}','apply')"><i class="fa-solid fa-check me-1"></i>${q.kind === 'new-field' ? 'Apply this value' : 'Approve and apply'}</button>
+        <button class="btn btn-outline-secondary btn-sm" onclick="answer('${esc(q.id)}','skip')">Skip</button>`;
+}
+async function answer(qid, decision) {
+    const el = $('qValue');
+    const res = await fetch(`/api/config/jobs/${jobId}/questions/${encodeURIComponent(qid)}/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, value: el ? el.value : null }) });
+    if (!res.ok) { const e = await res.json().catch(() => ({})); alert(e.detail || 'Could not send the answer'); return; }
+    $('questionBox').dataset.qid = ''; $('questionBox').style.display = 'none';
+}
+
 function renderLive(s) {
     $('liveItems').innerHTML = (s.items || []).map(i =>
         `<div class="d-flex justify-content-between border-bottom py-1"><span><span class="badge bg-dark me-1">${esc(i.sop)}</span>${esc(i.title)}</span><span class="st st-${esc(i.status)}">${esc(i.status)}</span></div>`).join('');
+    renderQuestion(s.pending_question);
     const box = $('approveBox');
     const pending = s.pending_approval && (s.items || []).find(i => i.id === s.pending_approval);
     if (!pending) { box.style.display = 'none'; return; }
@@ -344,7 +399,7 @@ function renderReport(r) {
     const bad = (t.problems || 0) > 0, ok = !bad && !(t.needs_human || 0);
     $('verdictBanner').innerHTML = `<div class="alert ${bad ? 'alert-danger' : (ok ? 'alert-success' : 'alert-warning')} shadow-sm border">
         <b>${esc(r.verdict)}</b><div class="small">Run ${esc(r.run_id)} &middot; mode ${esc(r.mode)} &middot; ${esc(r.duration_s)}s</div>
-        <div class="small text-muted">Old backend: ${esc(r.old_backend_url)} &middot; New backend: ${esc(r.new_backend_url)}</div></div>`;
+        <div class="small text-muted">Old backend: ${esc(r.old_backend_url)}${r.versions && r.versions.old ? ' (Contao ' + esc(r.versions.old) + ')' : ''} &middot; New backend: ${esc(r.new_backend_url)}${r.versions && r.versions.new ? ' (Contao ' + esc(r.versions.new) + ')' : ''}</div></div>`;
     const base = `/api/config/runs/${encodeURIComponent(r.run_id)}/export.`;
     $('exportHtml').href = base + 'html'; $('exportCsv').href = base + 'csv'; $('exportJson').href = base + 'json';
     $('resultLog').textContent = (r.log || []).join('\n');
@@ -357,10 +412,10 @@ function switchTab(name) {
 }
 function renderItems() {
     if (!report) return;
-    const group = $('itemFilter').value, term = $('itemSearch').value.toLowerCase().trim();
+    const group = $('itemFilter').value, term = $('itemSearch').value.toLowerCase().trim(), sec = $('sectionFilter').value;
     ['APPLIED', 'PLANNED', 'ALREADY_OK', 'HUMAN', 'PROBLEM'].forEach(g => { const el = $('tile-' + g); if (el) el.classList.toggle('active-filter', g === group); });
     const rows = (report.items || []).map((i, idx) => ({ i, idx })).filter(({ i }) =>
-        inGroup(i.status, group) && (!term || (i.title + ' ' + i.sop + ' ' + (i.message || '')).toLowerCase().includes(term)));
+        inGroup(i.status, group) && (!sec || i.section === sec) && (!term || (i.title + ' ' + i.sop + ' ' + (i.message || '')).toLowerCase().includes(term)));
     $('itemCount').innerText = rows.length + ' shown';
     $('itemsBody').innerHTML = rows.map(({ i, idx }) => {
         const ev = Object.keys(i.evidence || {}).length;
@@ -374,6 +429,21 @@ function renderItems() {
 function listBlock(label, items, cls) {
     return items && items.length ? `<div class="mb-2"><b>${esc(label)}</b> (${items.length}): ${items.map(x => `<span class="badge bg-${cls} me-1">${esc(x)}</span>`).join('')}</div>` : '';
 }
+function table(headers, rows, cells) {
+    if (!rows || !rows.length) return '';
+    return `<div class="table-responsive mb-3"><table class="table table-sm"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cells(r).map(c => `<td class="small">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function sectionDetails(d) {
+    let h = '';
+    if (d.totals) h += `<div class="small mb-2"><b>Fields:</b> ${d.totals.same} identical &middot; ${d.totals.auto} auto-change &middot; ${d.totals.ask} + ${d.totals.new} need approval &middot; ${d.totals.blocked} record(s) unreadable</div>`;
+    h += table(['Record', 'Result', 'Auto', 'Approval', 'New fields', 'Not copyable'], d.records, r => [esc(r.record), `<span class="st st-${r.status === 'SAME' ? 'ALREADY_OK' : (r.status === 'CHANGE' ? 'PLANNED' : (r.status === 'BLOCKED' ? 'BLOCKED' : 'REVIEW'))}">${esc(r.status)}</span>${r.note ? ' ' + esc(r.note) : ''}`, r.auto ?? '', r.ask ?? '', r.new_fields ?? '', r.unsafe ?? '']);
+    if ((d.unsafe || []).length) h += '<h6>Not copied automatically</h6>' + table(['Record', 'Field', 'Reason', 'Old', 'New'], d.unsafe, r => [esc(r.record), esc(r.field), esc(r.reason), `<span class="val">${esc(r.old)}</span>`, `<span class="val">${esc(r.new)}</span>`]);
+    if ((d.protected || []).length) h += '<h6>Protected fields that differ (never copied: access, publication, structure, environment)</h6>' + table(['Record', 'Field', 'Old', 'New'], d.protected, r => [esc(r.record), esc(r.field), `<span class="val">${esc(r.old)}</span>`, `<span class="val">${esc(r.new)}</span>`]);
+    if ((d.form_differences || []).length) h += '<h6>Form sections and buttons missing in the new Contao</h6>' + table(['Record', 'Sections missing', 'Buttons missing'], d.form_differences, r => [esc(r.record), esc((r.legends_missing || []).join(', ')), esc((r.buttons_missing || []).join(', '))]);
+    if ((d.results || []).length) h += '<h6>Applied per record</h6>' + table(['Record', 'Before', 'After', 'Status', 'Note'], d.results, r => [esc(r.record), `<span class="diff-old val">${esc(r.before)}</span>`, `<span class="diff-new val">${esc(r.after)}</span>`, `<span class="st st-${esc(r.status)}">${esc(r.status)}</span>`, esc(r.note)]);
+    if (d.question) h += `<h6>${d.question.kind === 'new-field' ? 'Records that have this new field' : 'Proposed changes'}</h6>` + table(['Record', 'Current (new)', ...(d.question.kind === 'approval' ? ['Proposed (from old)'] : [])], d.question.rows, r => [esc(r.record), `<span class="val">${esc(r.current)}</span>`, ...(d.question.kind === 'approval' ? [`<span class="val">${esc(r.proposed)}</span>`] : [])]);
+    return h;
+}
 function openItem(idx) {
     const i = report.items[idx]; if (!i) return;
     const d = i.details || {};
@@ -385,10 +455,12 @@ function openItem(idx) {
     $('mBody').innerHTML = `
         <div class="d-flex justify-content-between mb-2"><span class="st st-${esc(i.status)} fs-6">${esc(i.status)}</span><span class="small text-muted">${i.target ? 'Target ' + esc(i.target) : ''}${i.source ? ' | source ' + esc(i.source) : ''}</span></div>
         <p>${esc(i.message)}</p>
+        ${(i.collateral || []).length ? `<div class="alert alert-warning small"><b>Side effects:</b> Contao also changed ${esc(i.collateral.join(', '))} when saving this record.</div>` : ''}
         ${i.instructions ? `<div class="alert alert-info small"><i class="fa-solid fa-user me-1"></i>${esc(i.instructions)}</div>` : ''}
         ${listBlock('Missing in the new portal', d.missing_in_new, 'danger')}${listBlock('Only in the new portal', d.extra_in_new, 'primary')}
         ${listBlock('Ambiguous (same name twice)', d.ambiguous, 'warning text-dark')}${listBlock('Backend modules missing in new', d.missing_modules, 'danger')}${listBlock('Not mapped', d.unmapped, 'warning text-dark')}
         ${rows ? `<table class="table table-sm"><thead><tr><th>Collection</th><th>Old</th><th>New</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+        ${sectionDetails(d)}
         ${fields ? `<table class="table table-sm"><thead><tr><th>Field</th><th>Before</th><th>After</th><th></th></tr></thead><tbody>${fields}</tbody></table>` : ''}
         ${shots ? `<h6 class="mt-3">Screenshots</h6><div class="row g-3">${shots}</div>` : ''}`;
     modal.show();

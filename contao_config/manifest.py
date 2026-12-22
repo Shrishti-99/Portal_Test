@@ -21,6 +21,8 @@ ALLOWED_ENVIRONMENTS = {"acceptance", "test"}   # production changes are never m
 FORBIDDEN_FIELDS = {
     "published", "start", "stop", "invisible", "protected", "groups", "guests", "disable", "admin", "alwaysSave",
     "username", "password", "email", "permissions", "pagemounts", "filemounts", "modules", "themes", "pageid",
+    # structure / environment: a different value on the new portal is expected and must never be copied
+    "type", "dns", "pid", "id", "tstamp", "sorting",
 }
 SECRET_KEY = re.compile(r"pass(word)?|secret|token|credential|api[_-]?key", re.IGNORECASE)
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_\-]{1,60}$")

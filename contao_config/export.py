@@ -32,6 +32,9 @@ def report_to_csv(report: Dict[str, Any]) -> str:
         if fields:
             for f in fields:
                 writer.writerow([_cell(x) for x in base + [f.get("name"), f.get("before"), f.get("desired"), f.get("status"), item.get("message")]])
+        elif (item.get("details") or {}).get("results"):
+            for r in item["details"]["results"]:
+                writer.writerow([_cell(x) for x in base + [r.get("record"), r.get("before"), r.get("after"), r.get("status"), r.get("note")]])
         else:
             writer.writerow([_cell(x) for x in base + ["", "", "", "", item.get("message")]])
     return out.getvalue()
@@ -48,6 +51,14 @@ def _img(evidence_dir: Path, name: str) -> str:
     return f'<img alt="{html.escape(name)}" src="data:image/jpeg;base64,{data}">'
 
 
+def _tbl(headers, rows, cells) -> str:
+    if not rows:
+        return ""
+    head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
+    body = "".join("<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in cells(r)) + "</tr>" for r in rows)
+    return f"<table class='t'><tr>{head}</tr>{body}</table>"
+
+
 def _details(item: Dict[str, Any]) -> str:
     d = item.get("details") or {}
     parts: List[str] = []
@@ -55,10 +66,33 @@ def _details(item: Dict[str, Any]) -> str:
                        ("missing_modules", "Backend modules missing in new"), ("unmapped", "Not mapped")):
         if d.get(key):
             parts.append(f"<div><b>{label}:</b> {html.escape(', '.join(map(str, d[key])))}</div>")
-    if d.get("rows"):
-        rows = "".join(f"<tr><td>{html.escape(str(r['module']))}</td><td>{html.escape(str(r['old']))}</td><td>{html.escape(str(r['new']))}</td>"
-                       f"<td>{html.escape(str(r['status']))}</td></tr>" for r in d["rows"])
-        parts.append(f"<table class='t'><tr><th>Collection</th><th>Old</th><th>New</th><th></th></tr>{rows}</table>")
+    if d.get("totals"):
+        t = d["totals"]
+        parts.append(f"<div><b>Fields:</b> {t.get('same', 0)} identical, {t.get('auto', 0)} auto-change, "
+                     f"{t.get('ask', 0)} + {t.get('new', 0)} need approval, {t.get('blocked', 0)} unreadable record(s)</div>")
+    parts.append(_tbl(["Collection", "Old", "New", ""], d.get("rows"), lambda r: [r["module"], r["old"], r["new"], r["status"]]))
+    parts.append(_tbl(["Record", "Result", "Auto", "Approval", "New fields", "Not copyable"], d.get("records"),
+                      lambda r: [r["record"], r["status"] + (" " + r["note"] if r.get("note") else ""), r.get("auto", ""), r.get("ask", ""),
+                                 r.get("new_fields", ""), r.get("unsafe", "")]))
+    if d.get("unsafe"):
+        parts.append("<h4>Not copied automatically</h4>" + _tbl(["Record", "Field", "Reason", "Old", "New"], d["unsafe"],
+                                                               lambda r: [r["record"], r["field"], r["reason"], r["old"], r["new"]]))
+    if d.get("protected"):
+        parts.append("<h4>Protected fields that differ (never copied)</h4>" + _tbl(["Record", "Field", "Old", "New"], d["protected"],
+                                                                                lambda r: [r["record"], r["field"], r["old"], r["new"]]))
+    if d.get("form_differences"):
+        parts.append("<h4>Form sections and buttons missing in the new Contao</h4>" + _tbl(
+            ["Record", "Sections missing", "Buttons missing"], d["form_differences"],
+            lambda r: [r["record"], ", ".join(r.get("legends_missing", [])), ", ".join(r.get("buttons_missing", []))]))
+    if d.get("results"):
+        parts.append("<h4>Applied per record</h4>" + _tbl(["Record", "Before", "After", "Status", "Note"], d["results"],
+                                                         lambda r: [r["record"], r["before"], r["after"], r["status"], r.get("note", "")]))
+    if d.get("question"):
+        q = d["question"]
+        approval = q["kind"] == "approval"
+        parts.append("<h4>" + ("Proposed changes" if approval else "Records that have this new field") + "</h4>" + _tbl(
+            ["Record", "Current (new)"] + (["Proposed (from old)"] if approval else []), q["rows"],
+            lambda r: [r["record"], r["current"]] + ([r["proposed"]] if approval else [])))
     return "".join(parts)
 
 
@@ -81,10 +115,12 @@ def report_to_html(report: Dict[str, Any], evidence_dir: Path) -> str:
             f"<figure><figcaption>{e(TAG_LABEL.get(t, t))}</figcaption>{_img(evidence_dir, ev[t])}</figure>"
             for t in TAG_ORDER if t in ev)
         instr = f"<p class='instr'>{e(item['instructions'])}</p>" if item.get("instructions") else ""
+        side = (f"<p class='instr'>Side effects: Contao also changed {e(', '.join(item['collateral']))} when saving.</p>"
+                if item.get("collateral") else "")
         sections.append(
             f"<section class='item {cls}'><h3><span class='sop'>SOP {e(str(item.get('sop')))}</span> {e(str(item.get('title')))} "
             f"<span class='badge {cls}'>{e(str(item.get('status')))}</span></h3>"
-            f"<p>{e(str(item.get('message') or ''))}</p>{instr}{_details(item)}{fields}<div class='shots'>{shots}</div></section>")
+            f"<p>{e(str(item.get('message') or ''))}</p>{instr}{side}{_details(item)}{fields}<div class='shots'>{shots}</div></section>")
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Portal configuration report {e(str(report.get('run_id')))}</title>
 <style>
 body{{font-family:Segoe UI,Arial,sans-serif;color:#1f2937;margin:24px;max-width:1200px}} h1{{margin-bottom:4px}} .meta{{color:#64748b;font-size:13px}}

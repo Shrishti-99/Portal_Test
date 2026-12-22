@@ -74,11 +74,33 @@ Open **/config** (button in the dashboard header). Same form as parity testing: 
 | Plan only | Reads and compares, shows what would change, saves nothing. |
 
 What is **applied** (only when the record is found unambiguously): root page URL suffix `.html` (SOP 4.1); the page lists and order of the Header social icons, Header utility icons and Footer columns 1-4 modules, copied from the old portal (old page ids are mapped to new ids by page title, SOP 5, 8); the homepage article's display section `header` -> `hero_section` when exactly one article is still in `header` (SOP 6.1).
-What is only **compared and reported** (needs a human): missing pages and modules, record counts of other backend collections (urgent messages, external applications...), root language, and every item the SOP marks as manual (hero asset/CSS class, news modules and reader, applications, urgent-message cleanup, translations, role sync). Zero or several matching candidates is always a review item, never a guess.
+What is only **compared and reported** (needs a human): missing pages, modules and other records, record counts of other backend collections (urgent messages, external applications...), root language, protected and not-copyable fields, missing form sections/buttons, and every item the SOP marks as manual (hero asset/CSS class, news modules and reader, applications, urgent-message cleanup, translations, role sync). Zero or several matching candidates is always a review item, never a guess.
 
 Guardrails: the operator must tick that the new portal may be configured; roles/groups/permissions, publication and access fields can never be written; deletion is impossible; credentials are used for the run only and never stored; every change's before/after state and any rollback is appended to `config_runs/<run>/changelog.jsonl` (git-ignored) with screenshots (backend header masked).
 
-Status: logic is covered by unit tests (`tests/test_config_sync.py`, `tests/test_contao_config.py`, in-memory backend). `tools/e2e_mock_contao.py` and `tools/e2e_ui_mock.py` drive the real driver, Chromium and the page against **mock** Contao backends over HTTPS (run them outside restricted sandboxes). The mock follows the standard Contao conventions the driver relies on (`?do=..&act=edit&id=..`, `ctrl_<field>`, `save`, hidden page pickers); it has **not been run against your real Contao versions**, so do a *Plan only* run first and compare the plan with the real forms before any apply run.
+### Field-by-field comparison of every section
+For each section you tick (Pages, Frontend modules, Articles, Page layouts, News archives) the agent pairs old and new records by name (only when the name is unique on both sides), opens both edit forms and compares **every control**, plus the form sections (legends) and buttons. Each field is classified:
+
+| Class | Meaning | What happens |
+|---|---|---|
+| Similar | exists on both forms (same name), value differs, safe to copy | **applied automatically** (old value -> new) |
+| Sensitive / renamed | alias, language, jump-to page, redirect, URL, templates; or a field that was renamed (found by its label) | **you are asked**; you see current vs proposed per record |
+| New field | exists only on the new Contao form | **you are asked for a value** (dropdown for selects); it is applied to every record that has the field |
+| Protected | published/start/stop, access groups, users, `type`, `dns`, ids, timestamps | never copied; listed |
+| Not copyable | unmapped page reference, option missing in the new form, multi-value or file pickers, read-only | never copied; listed with the reason |
+
+Select values are compared by their visible label (option ids differ between installations) and page references (jump-to, page lists) are mapped from old to new ids by page title; a reference that does not map to exactly one new page is never copied. Old-only fields, missing sections and missing buttons are reported. Questions appear in the live panel (even in *Apply automatically*); in *Plan only* they are listed as proposals and nothing is asked or saved.
+
+### Reliability features
+- **Plan, then verify:** every change is planned from freshly read values, saved, re-read and compared; a mismatch is restored and stops the run.
+- **Stale-record guard:** if a record changed after the plan was made (a colleague edited it), nothing is written to it and nothing is "restored" over their edit.
+- **Side-effect check:** the whole form is snapshotted before and after saving; fields Contao itself changed are flagged on the step.
+- **Blast-radius limits:** max records compared per section and max automatic changes per run (excess becomes review items; run again to continue).
+- **Transient-failure handling:** page loads are retried; if the Contao session expires mid-run the agent signs in again once and continues.
+- **Isolation:** one unreadable area becomes a BLOCKED item and never aborts the others; Contao versions of both backends are read and shown.
+- **Evidence and audit:** before/after screenshots, `changelog.jsonl` with immutable before-state, HTML/CSV/JSON export.
+
+Status: logic is covered by unit tests (`tests/test_sections.py`, `tests/test_config_sections_sync.py`, `tests/test_config_sync.py`, `tests/test_contao_config.py`, in-memory backend). `tools/e2e_mock_contao.py [PLAN|APPLY_AUTO] [expire]` and `tools/e2e_ui_mock.py` drive the real driver, Chromium and the page against **mock** Contao backends over HTTPS (run them outside restricted sandboxes). The mock follows the standard Contao conventions the driver relies on (`?do=..&act=edit&id=..`, `ctrl_<field>`, `save`, hidden page pickers, labels, fieldset legends); it has **not been run against your real Contao versions**, so do a *Plan only* run first and compare the plan with the real forms before any apply run.
 
 ## Security notes
 - The server binds to `127.0.0.1` only and rejects non-loopback `Host` headers.

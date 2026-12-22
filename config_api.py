@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from contao_config.export import report_to_csv, report_to_html
 from contao_config.runner import CONFIG_RUNS_DIR
+from contao_config.sections import DEFAULT_SECTIONS
 from contao_config.sync import ConfigSync, SyncSettings
 from core.progress import ProgressReporter
 from core.security import validate_portal_url
@@ -32,6 +33,9 @@ class ConfigJobRequest(BaseModel):
     ignore_tls_errors: bool = False
     old_backend_url: Optional[str] = None  # only needed when auto-detection fails
     new_backend_url: Optional[str] = None
+    sections: List[str] = Field(default_factory=lambda: list(DEFAULT_SECTIONS))
+    max_records: int = Field(60, ge=1, le=300)
+    max_changes: int = Field(40, ge=1, le=200)
 
 
 class DecisionRequest(BaseModel):
@@ -40,6 +44,11 @@ class DecisionRequest(BaseModel):
 
 class ApproveAllRequest(BaseModel):
     confirm: Literal[True]
+
+
+class AnswerRequest(BaseModel):
+    decision: Literal["apply", "skip"]
+    value: Optional[str] = Field(None, max_length=2000)
 
 
 def load_config_report(run_id: str, runs_dir: Path = CONFIG_RUNS_DIR) -> Optional[dict]:
@@ -72,7 +81,8 @@ def build_router(jobs, base_dir: Path, runs_dir: Path = CONFIG_RUNS_DIR) -> APIR
             old_be = validate_portal_url(req.old_backend_url, "Old backend URL") if req.old_backend_url else None
             new_be = validate_portal_url(req.new_backend_url, "New backend URL") if req.new_backend_url else None
             settings = SyncSettings(mode=req.mode, headless=req.headless, slow_mo_ms=req.slow_mo_ms,
-                                    ignore_tls_errors=req.ignore_tls_errors, old_backend_url=old_be, new_backend_url=new_be)
+                                    ignore_tls_errors=req.ignore_tls_errors, old_backend_url=old_be, new_backend_url=new_be,
+                                    sections=req.sections, max_records=req.max_records, max_changes=req.max_changes)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         if req.mode != "PLAN" and not req.confirm_environment:
@@ -94,6 +104,13 @@ def build_router(jobs, base_dir: Path, runs_dir: Path = CONFIG_RUNS_DIR) -> APIR
     async def decision(job_id: str, step_id: str, req: DecisionRequest):
         if not sync_for(job_id).decide(step_id, req.decision):
             raise HTTPException(status_code=409, detail="That step is not waiting for a decision")
+        return {"status": req.decision}
+
+    @router.post("/api/config/jobs/{job_id}/questions/{question_id}/answer")
+    async def answer(job_id: str, question_id: str, req: AnswerRequest):
+        error = sync_for(job_id).answer_question(question_id, req.decision, req.value)
+        if error:
+            raise HTTPException(status_code=409 if "not waiting" in error else 400, detail=error)
         return {"status": req.decision}
 
     @router.post("/api/config/jobs/{job_id}/approve-all")

@@ -83,28 +83,60 @@ async def main(out, shot):
         await page.check("#confirm_environment")
         await page.fill("#password", "pw")
         await page.click("#btnStart")
+
+        # 1st question: sensitive field (alias) - approve the proposed old value
+        await page.wait_for_selector("#questionBox", state="visible", timeout=150000)
+        qtext = await page.inner_text("#questionBox")
+        check("approval question shows the proposal", "Alias" in qtext and "home" in qtext and "start" in qtext, qtext[:120].replace("\n", " "))
+        check("nothing applied before approval", new_state["pages"][102][1]["alias"] == "start")
+        await page.click("#questionBox button:has-text('Approve and apply')")
+        # 2nd question: new field - the operator picks a value
+        await page.wait_for_function("document.getElementById('questionBox').style.display !== 'none' && document.getElementById('qValue')", timeout=120000)
+        qtext = await page.inner_text("#questionBox")
+        check("new-field question offers the field's options", "Searchable" in qtext and "only in the new Contao" in qtext)
+        await page.select_option("#qValue", "yes")
+        await page.click("#questionBox button:has-text('Apply this value')")
+
         await page.wait_for_selector("#resultsSection", state="visible", timeout=150000)
         check("results appear after the live run", True)
         tiles = {k: await page.inner_text(i) for k, i in (("applied", "#kpiApplied"), ("ok", "#kpiOk"), ("human", "#kpiHuman"), ("problem", "#kpiProblem"))}
-        check("tiles: 3 applied, 0 problems", tiles["applied"] == "3" and tiles["problem"] == "0", str(tiles))
+        check("tiles: 6 applied, 0 problems", tiles["applied"] == "6" and tiles["problem"] == "0", str(tiles))
+        home = new_state["pages"][102][1]
         check("new portal really changed", new_state["pages"][101][1]["urlSuffix"] == ".html" and new_state["modules"][21][1]["pages"] == "105,104"
-              and new_state["articles"][31][1]["inColumn"] == "hero_section")
+              and new_state["articles"][31][1]["inColumn"] == "hero_section" and home["description"] == "Welcome to MMUK"
+              and home["alias"] == "home" and all(p[1]["searchable"] == "yes" for p in new_state["pages"].values()))
+        check("protected field untouched", home["published"] == "")
         check("old portal untouched", old_state["saves"] == 0)
         check("password not left in the form", await page.locator("#password").input_value() == "")
         rows = await page.locator("#itemsBody tr").count()
-        check("item table filled", rows >= 15, f"rows={rows}")
+        check("item table filled", rows >= 20, f"rows={rows}")
         await page.screenshot(path=shot + "_results.png", full_page=True)
 
+        await page.select_option("#sectionFilter", "pages")
+        shown_pages = await page.locator("#itemsBody tr").count()
+        check("section filter works", 0 < shown_pages < rows, f"{shown_pages} of {rows}")
+        await page.select_option("#sectionFilter", "")
         await page.click("#tile-HUMAN")
         check("tile click filters the table", await page.locator("#itemFilter").input_value() == "HUMAN")
+        await page.select_option("#itemFilter", "ALL")
+        await page.locator("#itemsBody tr", has_text="Pages: field-by-field").first.click()
+        await page.wait_for_selector("#itemModal.show")
+        mtext = await page.inner_text("#mBody")
+        check("section detail shows records, protected fields and missing form sections",
+              "Published" in mtext and "Expert settings" in mtext and "Save and close" in mtext and "identical" in mtext)
+        await page.screenshot(path=shot + "_section.png")
+        await page.click("#itemModal .btn-close")
+        await page.wait_for_selector("#itemModal", state="hidden")
         await page.select_option("#itemFilter", "APPLIED")
         await page.locator("#itemsBody tr", has_text="social icons").first.click()
         await page.wait_for_selector("#itemModal.show")
+        await page.wait_for_timeout(600)
         imgs = await page.locator("#mBody img.shot").count()
         loaded = await page.evaluate("Array.from(document.querySelectorAll('#mBody img.shot')).every(i => i.complete && i.naturalWidth > 0)")
         check("detail modal shows old/new/before/after screenshots", imgs >= 4 and loaded, f"images={imgs} loaded={loaded}")
         await page.screenshot(path=shot + "_modal.png")
-        await page.keyboard.press("Escape")
+        await page.click("#itemModal .btn-close")
+        await page.wait_for_selector("#itemModal", state="hidden")
 
         for fmt, needle in (("html", "Portal configuration report"), ("csv", "SOP,Step,Status"), ("json", '"kind": "configuration"')):
             href = await page.get_attribute(f"#export{fmt.capitalize()}", "href")

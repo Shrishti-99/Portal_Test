@@ -51,14 +51,21 @@ def aio(coro):
 
 # ---------------------------------------------------------------- in-memory Contao backend
 class FakeBackend:
-    def __init__(self, records, lists=None, ignore=(), reject=None, nav=None):
+    def __init__(self, records, lists=None, ignore=(), reject=None, nav=None, open_hook=None, side_effect=None):
         self.records, self.lists, self.nav = records, lists or {}, nav or []
         self.ignore, self.reject = set(ignore), reject or {}   # reject: {field: error text}
+        self.open_hook = open_hook                              # called with the record key on every open
+        self.side_effect = side_effect or {}                    # {field: value} Contao itself rewrites on save
         self.saves = 0
 
 
-def field(value, ftype="text", options=None):
-    return {"type": ftype, "value": value, "options": options or []}
+def field(value, ftype="text", options=None, label=None, legend="", readonly=False):
+    """options: plain strings, or (value, label) pairs."""
+    return {"type": ftype, "value": value, "options": options or [], "label": label, "legend": legend, "readonly": readonly}
+
+
+def _options(f):
+    return [{"value": o, "label": o} if isinstance(o, str) else {"value": o[0], "label": o[1]} for o in f["options"]]
 
 
 class FakeDriver:
@@ -70,20 +77,29 @@ class FakeDriver:
 
     async def open_record(self, ref):
         key = (ref.do, ref.table, ref.id)
+        if self.backend.open_hook:
+            self.backend.open_hook(key)
         if key not in self.backend.records:
             raise ContaoError(f"No edit form for {key}")
         self.key, self.pending = key, {}
 
     async def read_field(self, name):
         rec = self.backend.records[self.key]
-        if name not in rec:
+        if name.startswith("__") or name not in rec:
             return {"found": False, "reason": "control not found"}
         f = rec[name]
         return {"found": True, "type": f["type"], "value": self.pending.get(name, f["value"]), "selector": "#ctrl_" + name,
-                "options": [{"value": o, "label": o} for o in f["options"]], "readonly": False}
+                "options": _options(f), "readonly": f.get("readonly", False)}
 
     async def read_values(self, names):
         return {n: await self.read_field(n) for n in names}
+
+    async def read_form(self):
+        rec = self.backend.records[self.key]
+        fields = {n: {"type": f["type"], "value": self.pending.get(n, f["value"]), "options": _options(f), "readonly": f.get("readonly", False),
+                      "label": f.get("label") or "", "legend": f.get("legend") or ""}
+                  for n, f in rec.items() if not n.startswith("__")}
+        return {"found": True, "fields": fields, "legends": rec.get("__legends__", []), "buttons": rec.get("__buttons__", [])}
 
     async def set_field(self, name, value, widget=None):
         info = await self.read_field(name)
@@ -106,6 +122,9 @@ class FakeDriver:
             return errors
         for n, v in self.pending.items():
             if n not in self.backend.ignore:
+                rec[n]["value"] = v
+        for n, v in self.backend.side_effect.items():
+            if n in rec:
                 rec[n]["value"] = v
         self.pending = {}
         return []

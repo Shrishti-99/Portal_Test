@@ -26,6 +26,7 @@ def site(pages, modules, articles=(), roots=None, nav=None, lists=None, **backen
         records[("page", None, i)] = page_rec(kind, suffix=".html" if (roots or {}).get(i) == "ok" else "")
     ls[("themes", None, None)] = [{"id": 1, "label": "Default theme"}]
     ls[("themes", "tl_module", 1)] = [{"id": i, "label": l} for i, l, _ in modules]
+    ls[("themes", "tl_layout", 1)] = []
     for i, _, pgs in modules:
         records[("themes", "tl_module", i)] = module_rec(pgs)
     ls[("article", None, None)] = [{"id": i, "label": l} for i, l, _, _ in articles]
