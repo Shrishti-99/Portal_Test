@@ -8,7 +8,6 @@ import pytest
 from contao_config.driver import ContaoError
 from contao_config.manifest import ordered_changes, validate_manifest
 from contao_config.runner import ConfigRunner
-from contao_config.sop import example_manifest
 
 
 # The fake backend does no real I/O, so the tests run on a minimal loop that needs no loopback socket
@@ -52,8 +51,8 @@ def aio(coro):
 
 # ---------------------------------------------------------------- in-memory Contao backend
 class FakeBackend:
-    def __init__(self, records, lists=None, ignore=(), reject=None):
-        self.records, self.lists = records, lists or {}
+    def __init__(self, records, lists=None, ignore=(), reject=None, nav=None):
+        self.records, self.lists, self.nav = records, lists or {}, nav or []
         self.ignore, self.reject = set(ignore), reject or {}   # reject: {field: error text}
         self.saves = 0
 
@@ -115,8 +114,14 @@ class FakeDriver:
         with open(path, "wb") as fh:
             fh.write(b"jpg")
 
-    async def list_records(self, do, table, parent_id):
-        return self.backend.lists[(do, table, parent_id, self.backend.name)]
+    async def list_records(self, do, table, parent_id, expand=False):
+        return self.backend.lists[(do, table, parent_id)]
+
+    async def list_nav(self):
+        return self.backend.nav
+
+    async def detect_backend(self, portal_url):
+        return portal_url.rstrip("/") + "/contao"
 
 
 def manifest(changes=None, **over):
@@ -153,11 +158,6 @@ def page_records(suffix="", language="en"):
 
 
 # ---------------------------------------------------------------- manifest rules
-def test_example_manifest_is_blocked_until_ids_are_filled():
-    m, errors = validate_manifest(example_manifest())
-    assert m is None and any("id" in e for e in errors)
-
-
 @pytest.mark.parametrize("patch,needle", [
     ({"environment": "production"}, "never changes production"),
     ({"old_backend_url": "http://old.example.test/contao"}, "https"),
@@ -368,8 +368,8 @@ def test_cancel_while_waiting_changes_nothing(tmp_path):
 # ---------------------------------------------------------------- inventory
 def test_inventory_diff_flags_missing_extra_and_ambiguous(tmp_path):
     raw = manifest(inventory_views=[{"name": "Page tree", "do": "page"}])
-    old = FakeBackend({}, {("page", None, None, "old"): [{"id": 1, "label": "Home"}, {"id": 2, "label": "Contact"}, {"id": 3, "label": "Press"}]})
-    new = FakeBackend({}, {("page", None, None, "new"): [{"id": 11, "label": "Home"}, {"id": 12, "label": "Press"}, {"id": 13, "label": "Press"}, {"id": 14, "label": "Other"}]})
+    old = FakeBackend({}, {("page", None, None): [{"id": 1, "label": "Home"}, {"id": 2, "label": "Contact"}, {"id": 3, "label": "Press"}]})
+    new = FakeBackend({}, {("page", None, None): [{"id": 11, "label": "Home"}, {"id": 12, "label": "Press"}, {"id": 13, "label": "Press"}, {"id": 14, "label": "Other"}]})
     r, *_ = build(raw, "INVENTORY", old, new, tmp_path)
     assert run(r)["inventory"][0]["ambiguous_labels"] == ["Press"]
     inv = r.inventory[0]

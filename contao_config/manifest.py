@@ -180,7 +180,7 @@ class Manifest(BaseModel):
     @model_validator(mode="after")
     def _graph(self):
         old, new = urlparse(self.old_backend_url), urlparse(self.new_backend_url)
-        if old.hostname == new.hostname and old.path == new.path:
+        if old.netloc.lower() == new.netloc.lower() and old.path == new.path:
             raise ValueError("old and new backend URLs are identical")
         ids = [c.id for c in self.changes]
         dupes = {i for i in ids if ids.count(i) > 1}

@@ -65,19 +65,20 @@ Other settings (dashboard "Advanced settings" or CLI flags): max pages / crawl d
 - **Honest gate**: partial-scope runs and checks that could not execute can never produce *READY FOR PRODUCTION*.
 
 ## Portal configuration agent (SOP: Portal Configuration Migration and Parity)
-Open **/config** (link in the dashboard header). It configures the NEW Contao by comparing it with the OLD Contao, following the SOP, and shows every step live in a visible browser (orange field highlight, OLD/NEW banner) plus a step table with before/after values and evidence screenshots.
+Open **/config** (button in the dashboard header). Same form as parity testing: old portal URL, new portal URL, username, password. After sign-in the agent finds both Contao backends (`/contao`, or set them under *Advanced*), reads both configurations in SOP order, applies what is missing in the new portal and verifies it. Both browser windows are visible (OLD grey / NEW pink banner, the setting being read or changed is highlighted orange) and the page shows live progress, a step list and, when finished, KPI tiles, a filterable table, a detail view with old / new / before / after screenshots, and **Export** (HTML report with embedded screenshots, CSV, JSON).
 
 | Mode | What it does |
 |---|---|
-| Inventory | Read-only. Lists the configured views (page tree, module list...) on both portals and diffs them. |
-| Propose | Inventory + reads current values and builds the change plan (before/after). Saves nothing. |
-| Apply to test | Applies the plan one change at a time **after your approval of each change** (or an explicit "approve all remaining"). Each change is saved, re-read and verified; a mismatch is restored and stops the run. |
+| Apply automatically (default) | Applies every unambiguous change; each is saved, re-read and verified, restored if the value does not match, and the run stops at the first failure. |
+| Ask before each change | Same, but waits for *Approve / Skip* per change in the page (or *Approve all remaining*). |
+| Plan only | Reads and compares, shows what would change, saves nothing. |
 
-The run is driven by a JSON **manifest** (SOP 15.2): market, environment (`acceptance` or `test` only), ticket, approver, old/new Contao backend URLs, and the changes. Each change edits one record by explicit `do`/`table`/`id` (ids are never guessed) and sets fields as literals, `{"from_source": "<old field>"}`, or `{"value": "...", "widget": "hidden"}` for picker widgets. `compare` fields are only compared with the old portal. "Load SOP starter manifest" gives a template whose ids are deliberately invalid until you fill them in. Missing or conflicting values block the run.
+What is **applied** (only when the record is found unambiguously): root page URL suffix `.html` (SOP 4.1); the page lists and order of the Header social icons, Header utility icons and Footer columns 1-4 modules, copied from the old portal (old page ids are mapped to new ids by page title, SOP 5, 8); the homepage article's display section `header` -> `hero_section` when exactly one article is still in `header` (SOP 6.1).
+What is only **compared and reported** (needs a human): missing pages and modules, record counts of other backend collections (urgent messages, external applications...), root language, and every item the SOP marks as manual (hero asset/CSS class, news modules and reader, applications, urgent-message cleanup, translations, role sync). Zero or several matching candidates is always a review item, never a guess.
 
-Guardrails: production is rejected; roles/groups/permissions, publication and access fields can never be written; deletion is not possible; role sync, image upload and translation import are **manual steps** the agent only lists; credentials are entered per run and never stored; before-state, after-state and rollbacks are appended to `config_runs/<run>/changelog.jsonl` (git-ignored) with screenshots (backend header masked).
+Guardrails: the operator must tick that the new portal may be configured; roles/groups/permissions, publication and access fields can never be written; deletion is impossible; credentials are used for the run only and never stored; every change's before/after state and any rollback is appended to `config_runs/<run>/changelog.jsonl` (git-ignored) with screenshots (backend header masked).
 
-Status: the manifest rules and the plan / approval / read-back / rollback logic are covered by unit tests (`tests/test_contao_config.py`, in-memory backend). The browser driver (`contao_config/driver.py`) follows standard Contao conventions (`?do=..&act=edit&id=..`, `ctrl_<field>`, `save`) but has **not yet been run against a real Contao backend**: do a Propose run first and check the plan against the real forms before any Apply run.
+Status: logic is covered by unit tests (`tests/test_config_sync.py`, `tests/test_contao_config.py`, in-memory backend). `tools/e2e_mock_contao.py` and `tools/e2e_ui_mock.py` drive the real driver, Chromium and the page against **mock** Contao backends over HTTPS (run them outside restricted sandboxes). The mock follows the standard Contao conventions the driver relies on (`?do=..&act=edit&id=..`, `ctrl_<field>`, `save`, hidden page pickers); it has **not been run against your real Contao versions**, so do a *Plan only* run first and compare the plan with the real forms before any apply run.
 
 ## Security notes
 - The server binds to `127.0.0.1` only and rejects non-loopback `Host` headers.

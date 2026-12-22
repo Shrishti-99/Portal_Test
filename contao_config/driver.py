@@ -13,7 +13,7 @@ Safety rules baked in:
 import asyncio
 import re
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from playwright.async_api import Page
 
@@ -53,6 +53,26 @@ LIST_JS = r"""() => {
   return out;
 }"""
 
+NAV_JS = r"""() => {
+  const scope = Array.from(document.querySelectorAll('#left a[href*="do="], #tmenu a[href*="do="], .tl_navigation a[href*="do="], nav a[href*="do="], #navigation a[href*="do="]'));
+  const anchors = scope.length ? scope : Array.from(document.querySelectorAll('a[href*="do="]'));
+  const out = [], seen = new Set();
+  anchors.forEach(a => {
+    let u; try { u = new URL(a.href, location.href); } catch (e) { return; }
+    const d = u.searchParams.get('do'); if (!d || seen.has(d)) return;
+    seen.add(d);
+    out.push({ do: d, label: ((a.innerText || a.getAttribute('title') || d).split('\n')[0] || d).trim().slice(0, 80) });
+  });
+  return out;
+}"""
+
+LOGIN_OR_BACKEND_JS = r"""() => {
+  const pw = document.querySelector('input[name="password"]');
+  const login = !!(pw && pw.getClientRects().length && document.querySelector('input[name="username"]'));
+  const backend = !!document.querySelector('#tmenu, #left, #main, body.be, .tl_navigation, form.tl_edit_form');
+  return { login, backend };
+}"""
+
 HIGHLIGHT_JS = r"""(sel) => {
   const el = document.querySelector(sel); if (!el) return false;
   el.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -73,12 +93,12 @@ def normalize(value: Any) -> str:
 
 
 class BackendDriver:
-    def __init__(self, page: Page, base_url: str):
+    def __init__(self, page: Page, base_url: str = ""):
         self.page = page
         self.base_url = base_url.rstrip("/")
 
     # ---- URLs -------------------------------------------------------------
-    def _url(self, do: str, table: Optional[str], rec_id: Optional[int], edit: bool) -> str:
+    def _url(self, do: str, table: Optional[str], rec_id: Optional[int], edit: bool, expand: bool = False) -> str:
         params: Dict[str, Any] = {"do": do}
         if table:
             params["table"] = table
@@ -86,10 +106,38 @@ class BackendDriver:
             params["act"] = "edit"
         if rec_id is not None:
             params["id"] = rec_id
+        if expand:
+            params["ptg"] = "all"   # Contao: expand the whole tree
         return f"{self.base_url}?{urlencode(params)}"
 
     def record_url(self, ref: RecordRef) -> str:
         return self._url(ref.do, ref.table, ref.id, edit=True)
+
+    async def detect_backend(self, portal_url: str) -> str:
+        """Finds the Contao backend URL of a portal by probing the usual locations (never guesses silently)."""
+        parsed = urlparse(portal_url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        segments = [s for s in parsed.path.split("/") if s]
+        candidates = [f"{origin}/contao"]
+        if segments:
+            candidates += [f"{origin}/{segments[0]}/contao", f"{origin}/{'/'.join(segments)}/contao"]
+        seen, tried = set(), []
+        for url in candidates:
+            if url in seen:
+                continue
+            seen.add(url)
+            try:
+                resp = await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                await self.page.wait_for_timeout(800)
+                state = await self.page.evaluate(LOGIN_OR_BACKEND_JS)
+            except Exception as e:
+                tried.append(f"{url} ({str(e)[:60]})")
+                continue
+            if resp and resp.status < 400 and (state["login"] or state["backend"]):
+                return url
+            tried.append(f"{url} (HTTP {resp.status if resp else '?'}, no Contao login)")
+        raise ContaoError("Contao backend not found for " + portal_url + ". Tried: " + "; ".join(tried)
+                          + ". Enter the backend URL under Advanced settings.")
 
     # ---- session ------------------------------------------------------------
     async def _on_login_screen(self) -> bool:
@@ -146,9 +194,14 @@ class BackendDriver:
         if not await self.page.locator(FORM_SELECTOR).count():
             raise ContaoError(f"No edit form for {ref.do}/{ref.table or ''} id={ref.id} (wrong id/table, or no permission)")
 
-    async def list_records(self, do: str, table: Optional[str], parent_id: Optional[int]) -> List[Dict[str, Any]]:
-        await self._goto(self._url(do, table, parent_id, edit=False))
+    async def list_records(self, do: str, table: Optional[str], parent_id: Optional[int], expand: bool = False) -> List[Dict[str, Any]]:
+        await self._goto(self._url(do, table, parent_id, edit=False, expand=expand or do == "page"))
         return await self.page.evaluate(LIST_JS)
+
+    async def list_nav(self) -> List[Dict[str, Any]]:
+        """Backend modules shown in the navigation (landing page)."""
+        await self._goto(self.base_url)
+        return await self.page.evaluate(NAV_JS)
 
     # ---- fields ---------------------------------------------------------------------
     async def read_field(self, name: str) -> Dict[str, Any]:
@@ -205,14 +258,25 @@ class BackendDriver:
         button = self.page.locator('button[name="save"], input[name="save"], #save').first
         if not await button.count():
             raise ContaoError("Save button not found")
-        await button.click(timeout=8000)
+        statuses: List[int] = []
+
+        def on_response(resp):
+            if resp.request.method == "POST" and resp.request.is_navigation_request():
+                statuses.append(resp.status)
+
+        self.page.on("response", on_response)
         try:
-            await self.page.wait_for_load_state("domcontentloaded", timeout=30000)
-        except Exception:
-            pass
-        await self.page.wait_for_timeout(800)
+            await button.click(timeout=8000)
+            try:
+                await self.page.wait_for_load_state("domcontentloaded", timeout=30000)
+            except Exception:
+                pass
+            await self.page.wait_for_timeout(800)
+        finally:
+            self.page.remove_listener("response", on_response)
         errors = await self.page.evaluate(
             "() => Array.from(document.querySelectorAll('.tl_error, .tl_gerror, p.tl_error')).map(e => (e.innerText||'').trim()).filter(Boolean)")
+        errors += [f"Save request returned HTTP {s}" for s in statuses if s >= 400]
         return errors
 
     async def screenshot(self, path: str):
