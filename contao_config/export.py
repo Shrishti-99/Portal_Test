@@ -93,6 +93,10 @@ def _details(item: Dict[str, Any]) -> str:
         parts.append("<h4>" + ("Proposed changes" if approval else "Records that have this new field") + "</h4>" + _tbl(
             ["Record", "Current (new)"] + (["Proposed (from old)"] if approval else []), q["rows"],
             lambda r: [r["record"], r["current"]] + ([r["proposed"]] if approval else [])))
+    if d.get("parameter_rows"):
+        parts.append("<h4>Open questions from the training recordings</h4>" + _tbl(
+            ["Parameter", "Ask", "SOP", "Status", "Value"], d["parameter_rows"],
+            lambda r: [r["label"], r["owner"], r["sop"], "confirmed" if r["resolved"] else "OPEN", ", ".join(r["value"]) if isinstance(r.get("value"), list) else (r.get("value") or "")]))
     return "".join(parts)
 
 
@@ -121,6 +125,17 @@ def report_to_html(report: Dict[str, Any], evidence_dir: Path) -> str:
             f"<section class='item {cls}'><h3><span class='sop'>SOP {e(str(item.get('sop')))}</span> {e(str(item.get('title')))} "
             f"<span class='badge {cls}'>{e(str(item.get('status')))}</span></h3>"
             f"<p>{e(str(item.get('message') or ''))}</p>{instr}{side}{_details(item)}{fields}<div class='shots'>{shots}</div></section>")
+    ctl = report.get("controls") or {}
+    plan = ctl.get("plan") or {}
+    control_lines = []
+    if report.get("mode") != "PLAN" and ctl:
+        control_lines.append("Approved plan: " + (f"{e(str(plan.get('plan_run_id')))} approved by {e(str(plan.get('reviewer')))} on {e(str(plan.get('approved_at')))} "
+                                                   f"(fingerprint {e(str(plan.get('fingerprint'))[:12])})" if plan.get("plan_run_id") else "none required for this run"))
+        control_lines.append(f"Backup / restore point confirmed by the operator: {'yes' if ctl.get('backup_confirmed') else 'no'}; "
+                             f"{ctl.get('backup_files', 0)} record backup(s) written before changes")
+        acct = ctl.get("account") or {}
+        control_lines.append("Contao account: " + ("PRIVILEGED (" + e(", ".join(acct.get("modules", []))) + ")" if acct.get("privileged") else "limited"))
+    controls_html = "<div class='meta'>" + "<br>".join(control_lines) + "</div>" if control_lines else ""
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Portal configuration report {e(str(report.get('run_id')))}</title>
 <style>
 body{{font-family:Segoe UI,Arial,sans-serif;color:#1f2937;margin:24px;max-width:1200px}} h1{{margin-bottom:4px}} .meta{{color:#64748b;font-size:13px}}
@@ -137,6 +152,7 @@ body{{font-family:Segoe UI,Arial,sans-serif;color:#1f2937;margin:24px;max-width:
 Old: {e(str(report.get('old_portal_url')))} (backend {e(str(report.get('old_backend_url')))})<br>
 New: {e(str(report.get('new_portal_url')))} (backend {e(str(report.get('new_backend_url')))})</div>
 <div class="verdict">{e(str(report.get('verdict')))}</div>
+{controls_html}
 <div class="tiles">{tile_html}</div>
 {''.join(sections)}
 </body></html>"""

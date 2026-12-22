@@ -18,7 +18,7 @@ import asyncio
 import json
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -26,6 +26,9 @@ from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 
+from contao_config import decisions as decisions_store
+from contao_config import parameters as parameters_store
+from contao_config import plan as plan_store
 from contao_config.driver import BackendDriver, ContaoError, normalize
 from contao_config.manifest import RecordRef, validate_manifest
 from contao_config.runner import CONFIG_RUNS_DIR, ConfigRunner
@@ -37,6 +40,8 @@ from core.progress import ProgressReporter
 MODES = ("PLAN", "APPLY_AUTO", "APPLY_ASK")
 SKIP_NAV = {"page", "themes", "article", "user", "group", "log", "files", "maintenance", "settings", "preview", "undo",
             "tpl_editor", "form", "login", "member", "mgroup", "debug", "backup", "repository_manager"}
+# Backend modules only an administrator has: a dedicated editing account must not see them (SOP 2, 13, 15.4).
+PRIVILEGED_MODULES = {"user", "group", "maintenance", "settings", "log", "repository_manager", "backup", "tpl_editor", "debug"}
 GOOD = {"APPLIED", "ALREADY_OK"}
 HUMAN = {"REVIEW", "MANUAL"}
 PROBLEM = {"BLOCKED", "FAILED", "SKIPPED", "INTERRUPTED"}
@@ -73,6 +78,11 @@ class SyncSettings:
     sections: List[str] = field(default_factory=lambda: list(DEFAULT_SECTIONS))
     max_records: int = 60        # records compared per section
     max_changes: int = 40        # automatic changes per run (blast-radius limit)
+    allow_privileged_account: bool = False   # apply with an administrator account (not recommended)
+    use_decisions: bool = True               # reuse remembered answers to approval / new-field questions
+    verify_pass: bool = True                 # re-compare read-only after applying
+    public_check: bool = True                # compare the public portals after applying
+    backup_confirmed: bool = False           # operator confirmed a restore point of the new Contao exists (recorded in the report)
 
     def __post_init__(self):
         self.mode = (self.mode or "").upper()
@@ -133,24 +143,35 @@ class ConfigSync:
         self, old_portal_url: str, new_portal_url: str, username: str, password: str,
         settings: Optional[SyncSettings] = None, reporter: Optional[ProgressReporter] = None, run_id: Optional[str] = None,
         runs_dir: Path = CONFIG_RUNS_DIR, driver_factory: Optional[Callable[[str, str], Awaitable[Any]]] = None,
+        approved_plan: Optional[Dict[str, Any]] = None, decisions_path: Optional[Path] = None,
+        parameters_path: Optional[Path] = None, public_checker: Optional[Callable[["ConfigSync"], Awaitable[Dict[str, Any]]]] = None,
     ):
         self.settings = settings or SyncSettings()
         self.old_portal_url, self.new_portal_url = old_portal_url, new_portal_url
         self._username, self._password = username, password   # never logged or stored
+        self.operator = username
         self.reporter = reporter or ProgressReporter()
         self.run_id = run_id or "cfg-" + datetime.now().strftime("%Y%m%d-%H%M%S")
         self.runs_dir, self.run_path = runs_dir, runs_dir / self.run_id
         self.driver_factory = driver_factory
+        self.approved_plan = approved_plan
+        self.decisions_path = decisions_path or decisions_store.DECISIONS_PATH
+        self.public_checker = public_checker
         self.market = market_code(new_portal_url) or market_code(old_portal_url) or "portal"
+        self.params = parameters_store.resolve(self.market, parameters_path or parameters_store.PARAMETERS_PATH)
         self.items: List[Dict[str, Any]] = []
         self.runner: Optional[ConfigRunner] = None
         self.verdict = "NOT STARTED"
         self.old_backend = self.new_backend = ""
         self.versions: Dict[str, str] = {}
+        self.account: Dict[str, Any] = {}
         self._old: Any = None
         self._new: Any = None
         self._evidence: Dict[str, Dict[str, str]] = {}
+        self._shots_enabled = True
         self._changes: List[Dict[str, Any]] = []
+        self._final_changes: List[Dict[str, Any]] = []
+        self._plan_info: Dict[str, Any] = {"required": bool(approved_plan)}
         self._claim_ids: set = set()
         self._claim_names: Dict[str, set] = {"pages": {"urlSuffix"}, "articles": {"inColumn"}}
         self._ask_groups: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -190,26 +211,37 @@ class ConfigSync:
         if self.runner:
             self.runner.approve_all_remaining()
 
-    def answer_question(self, qid: str, decision: str, value: Optional[str] = None) -> Optional[str]:
-        """Operator's answer to the pending question. Returns an error text, or None when accepted."""
+    @staticmethod
+    def _validate_value(q: Dict[str, Any], value: Optional[str]) -> Optional[str]:
+        """Error text if the value is not acceptable for this new-field question, else None."""
+        value = "" if value is None else str(value)
+        f = q["field"]
+        if len(value) > 2000 or any(ord(c) < 32 and c not in "\n\t" for c in value):
+            return "The value is too long or contains control characters"
+        if f["type"] == "select" and (value == "" or value not in {o["value"] for o in f["options"]}):
+            return "Choose one of the offered options"
+        if f["type"] == "checkbox" and value not in ("", "1"):
+            return "A checkbox value must be on or off"
+        if f["type"] != "checkbox" and f["type"] != "select" and not value.strip():
+            return "Enter a value, or choose Skip"
+        return None
+
+    def answer_question(self, qid: str, decision: str, value: Optional[str] = None, remember: str = "no") -> Optional[str]:
+        """Operator's answer to the pending question. Returns an error text, or None when accepted.
+        remember: 'no', 'market' (this market only) or 'all' (every market)."""
         q = self.pending_question
         if not q or q["id"] != qid:
             return "That question is not waiting for an answer"
+        if remember not in ("no", "market", "all"):
+            return "Unknown remember option"
         if decision == "skip":
-            self._answers[qid] = {"decision": "skip"}
+            self._answers[qid] = {"decision": "skip", "remember": remember}
         elif decision == "apply":
             if q["kind"] == "new-field":
-                value = "" if value is None else str(value)
-                f = q["field"]
-                if len(value) > 2000 or any(ord(c) < 32 and c not in "\n\t" for c in value):
-                    return "The value is too long or contains control characters"
-                if f["type"] == "select" and value not in {o["value"] for o in f["options"]}:
-                    return "Choose one of the offered options"
-                if f["type"] == "checkbox" and value not in ("", "1"):
-                    return "A checkbox value must be on or off"
-                if f["type"] != "checkbox" and not value.strip():
-                    return "Enter a value, or choose Skip"
-            self._answers[qid] = {"decision": "apply", "value": value}
+                error = self._validate_value(q, value)
+                if error:
+                    return error
+            self._answers[qid] = {"decision": "apply", "value": value, "remember": remember}
         else:
             return "Unknown decision"
         self._events[qid].set()
@@ -232,6 +264,8 @@ class ConfigSync:
         return item
 
     async def _shot(self, drv, item_id: str, tag: str):
+        if not self._shots_enabled:
+            return
         folder = self.run_path / "evidence"
         folder.mkdir(parents=True, exist_ok=True)
         name = f"{item_id}_{tag}.jpg"
@@ -306,6 +340,8 @@ class ConfigSync:
         self.reporter.check_cancelled()
         await self._apply_changes()
         await self._ask_questions()
+        await self._verify_pass()
+        await self._public_verification(browser)
 
     async def _preflight(self):
         for side, drv in (("old", self._old), ("new", self._new)):
@@ -317,6 +353,30 @@ class ConfigSync:
                     self.versions[side] = ""
         if self.versions:
             self._log(f"Contao versions: old {self.versions.get('old') or 'unknown'}, new {self.versions.get('new') or 'unknown'}")
+        await self._check_account()
+
+    async def _check_account(self):
+        """A dedicated editing account must not see administrator modules (user management, system settings...)."""
+        try:
+            nav = await self._new.list_nav()
+        except ContaoError:
+            return
+        privileged = sorted({n["label"] for n in nav if n["do"] in PRIVILEGED_MODULES})
+        self.account = {"privileged": bool(privileged), "modules": privileged}
+        if not privileged:
+            self._item("account-rights", "2", "Contao account: limited editing rights", "ALREADY_OK",
+                       "The signed-in account sees no administrator modules (users, groups, settings, maintenance...).")
+            return
+        applying = self.settings.mode != "PLAN"
+        blocked = applying and not self.settings.allow_privileged_account
+        self._item("account-rights", "2", "Contao account: limited editing rights", "BLOCKED" if blocked else "REVIEW",
+                   "The signed-in account is privileged: it can see " + ", ".join(privileged) + ". Use a dedicated account that can edit "
+                   "pages, articles and modules but has no user, group, settings or maintenance rights."
+                   + (" Applying is blocked until you use such an account (or tick 'Allow a privileged account')." if blocked else ""),
+                   modules=privileged)
+        if blocked:
+            raise ContaoError("The Contao account is privileged (" + ", ".join(privileged[:4]) + "). Use a dedicated limited account, "
+                              "or tick 'Allow a privileged account' in Advanced settings.")
 
     # ------------------------------------------------------------------ discovery
     async def _guard(self, item_id: str, sop: str, title: str, coro, section: str = ""):
@@ -350,8 +410,26 @@ class ConfigSync:
             self.reporter.phase(f"Comparing {sec.label}, field by field (SOP {sec.sop})", 36 + span * n)
             await self._guard(f"{sec.id}-summary", sec.sop, f"{sec.label}: field-by-field comparison", self._section(sec, ctx, 36 + span * n, span), sec.id)
         self._build_questions()
+        self._manual_items()
+
+    def _manual_items(self):
+        p = self.params
+        extra = {
+            "hero-asset": (f"Approved hero CSS class: '{p['hero_css_class']}'." if p.get("hero_css_class")
+                           else "OPEN QUESTION: the hero CSS class is not confirmed yet - ask the configuration owner (SOP 16.1)."),
+            "translations": (f"Approved translation package: {p['translation_package']}." if p.get("translation_package")
+                             else "OPEN QUESTION: the translation package location and upload procedure are not confirmed (SOP 16.4)."),
+            "role-sync": ((f"Approved script: {p['role_sync_script']}. " if p.get("role_sync_script") else "OPEN QUESTION: no approved role-sync script/version recorded. ")
+                          + (f"Approver: {p['role_sync_owner']}." if p.get("role_sync_owner") else "OPEN QUESTION: no role-sync approver recorded.")),
+        }
         for mid, sop, title, text in MANUAL_STEPS:
-            self._item(mid, sop, title, "MANUAL", "Human step - the agent never executes this", instructions=text, kind="manual")
+            self._item(mid, sop, title, "MANUAL", "Human step - the agent never executes this",
+                       instructions=(text + " " + extra[mid]) if mid in extra else text, kind="manual")
+        rows = parameters_store.open_questions(self.params)
+        unresolved = [r for r in rows if not r["resolved"]]
+        self._item("open-questions", "16", "Open questions from the training recordings", "REVIEW" if unresolved else "ALREADY_OK",
+                   (f"{len(unresolved)} of {len(rows)} SOP detail(s) are still unconfirmed: " + ", ".join(r["label"] for r in unresolved)
+                    if unresolved else "All SOP details are confirmed."), parameter_rows=rows)
 
     def _ref_ctx(self) -> Dict[str, Any]:
         by_key: Dict[str, List[str]] = {}
@@ -491,6 +569,10 @@ class ConfigSync:
         new_m = [m for m in self.mods_new if rule(_key(m["label"]))]
         for m in new_m:   # SOP-managed fields: the generic comparison must not touch them
             self._claim(RecordRef(do="themes", table="tl_module", id=m["id"]), "pages", "orderPages")
+        approved_pages = self.params.get("social_pages") if item_id == "social-icons" else None
+        if approved_pages:
+            await self._picker_from_approved(item_id, sop, title, new_m, approved_pages)
+            return
         if len(old_m) != 1 or len(new_m) != 1:
             self._item(item_id, sop, title, "REVIEW",
                        f"Expected exactly one matching module in each portal, found {len(old_m)} in old and {len(new_m)} in new "
@@ -545,6 +627,39 @@ class ConfigSync:
     @staticmethod
     def _picker_value(info: Dict[str, Any], value: str):
         return {"value": value, "widget": "hidden"} if info.get("type") == "hidden" else value
+
+    async def _picker_from_approved(self, item_id: str, sop: str, title: str, new_m: List[Dict[str, Any]], approved_pages: List[str]):
+        """The market owner supplied the approved social pages (SOP 5.1, 16.2): use them instead of copying the old module."""
+        if len(new_m) != 1:
+            self._item(item_id, sop, title, "REVIEW", f"Expected exactly one matching module in the new portal, found {len(new_m)}.",
+                       section="modules", new_candidates=[m["label"] for m in new_m])
+            return
+        new_ref = RecordRef(do="themes", table="tl_module", id=new_m[0]["id"], label=new_m[0]["label"])
+        await self._announce(self._new, f"Reading {title}")
+        await self._new.open_record(new_ref)
+        await self._shot(self._new, item_id, "new")
+        pages_f, order_f = await self._new.read_field("pages"), await self._new.read_field("orderPages")
+        common = dict(target=self._ref(new_ref), section="modules", approved_pages=approved_pages)
+        if not pages_f.get("found"):
+            self._item(item_id, sop, title, "REVIEW", "The 'pages' control was not found on the module form.", **common)
+            return
+        by_key: Dict[str, List[str]] = {}
+        for p in self.new_pages:
+            by_key.setdefault(_key(p["label"]), []).append(str(p["id"]))
+        unmapped = [t for t in approved_pages if len(by_key.get(_key(t), [])) != 1]
+        if unmapped:
+            self._item(item_id, sop, title, "REVIEW", "Approved social page(s) not found exactly once in the new portal by title: "
+                       + ", ".join(unmapped), unmapped=unmapped, **common)
+            return
+        desired = ",".join(by_key[_key(t)][0] for t in approved_pages)
+        if _ids(normalize(pages_f["value"])) == _ids(desired):
+            self._item(item_id, sop, title, "ALREADY_OK", "Page list already matches the approved social pages.", **common)
+            return
+        fields = {"pages": self._picker_value(pages_f, desired)}
+        if order_f.get("found"):
+            fields["orderPages"] = self._picker_value(order_f, desired)
+        self._changes.append({"id": item_id, "sop": sop, "title": f"{title} (approved: {', '.join(approved_pages)[:90]})", "target": new_ref,
+                              "fields": fields, "section": "modules"})
 
     # ---- hero --------------------------------------------------------------------------------
     async def _hero(self):
@@ -709,10 +824,19 @@ class ConfigSync:
     def _item_of(self, item_id: str) -> Dict[str, Any]:
         return next(i for i in self.items if i["id"] == item_id)
 
+    def _stored_decision(self, q: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """A remembered operator decision that still fits this question (None -> ask)."""
+        if not self.settings.use_decisions:
+            return None
+        d = decisions_store.find(decisions_store.question_key(q), self.market, self.decisions_path)
+        if not d:
+            return None
+        if d["decision"] == "apply" and q["kind"] == "new-field" and self._validate_value(q, d.get("value")):
+            return None   # the remembered value no longer fits the current form
+        return d
+
     async def _ask_questions(self):
-        if not self._questions:
-            return
-        if self.settings.mode == "PLAN":
+        if not self._questions or self.settings.mode == "PLAN":
             return
         stopped = bool(self.runner and self.runner.verdict.startswith("STOPPED"))
         self.reporter.phase("Waiting for your approval (new and sensitive fields)", 85)
@@ -721,11 +845,28 @@ class ConfigSync:
             if stopped or self._stopped:
                 item["status"], item["message"] = "BLOCKED", "Not asked: automation stopped after a failed change"
                 continue
-            answer = await self._wait_answer(q)
+            if self.approved_plan and not plan_store.find_question(self.approved_plan, q["id"]):
+                item["status"], item["message"] = "REVIEW", "Not in the approved plan - plan again and have it approved to include this."
+                continue
+            stored = self._stored_decision(q)
+            if stored:
+                answer = {"decision": stored["decision"], "value": stored.get("value")}
+                item["details"]["decision"] = {"by": stored["by"], "at": stored["at"], "scope": stored["market"] or "all markets"}
+                self._log(f"Using the stored decision ({stored['decision']}) by {stored['by']} for: {q['title']}", "warn")
+            else:
+                answer = await self._wait_answer(q)
+                scope = answer.get("remember", "no")
+                if scope != "no" and answer["decision"] in ("apply", "skip"):
+                    decisions_store.remember(decisions_store.question_key(q), None if scope == "all" else self.market, answer["decision"],
+                                             answer.get("value"), self.operator, q["title"], self.decisions_path)
+                    self._log(f"Decision remembered for {'all markets' if scope == 'all' else 'market ' + self.market}.")
             if answer["decision"] != "apply":
-                item["status"], item["message"] = "SKIPPED", "Skipped by the operator" if answer["decision"] == "skip" else "No answer in time"
+                note = " (stored decision)" if stored else ""
+                item["status"], item["message"] = "SKIPPED", ("Skipped by the operator" if answer["decision"] == "skip" else "No answer in time") + note
                 continue
             await self._apply_question(q, item, answer.get("value"))
+            if stored and item["status"] in ("APPLIED", "ALREADY_OK"):
+                item["message"] += f" (stored decision by {stored['by']})"
             if item["status"] == "FAILED":
                 self._stopped = True
         self.pending_question = None
@@ -750,19 +891,27 @@ class ConfigSync:
             self.pending_question = None
 
     async def _apply_question(self, q: Dict[str, Any], item: Dict[str, Any], value: Optional[str]):
-        changes = []
+        changes, outside_plan = [], 0
         for i, r in enumerate(q["records"], 1):
             if q["kind"] == "new-field":
-                desired, widget = ("" if value is None else str(value)), None
+                desired, widget, proposed = ("" if value is None else str(value)), None, None
                 if norm_value(r["before"]) == norm_value(desired):
                     continue
             else:
                 desired, widget = r["proposed"], r.get("widget")
+                proposed = desired
+            if self.approved_plan and not plan_store.allows_question_record(self.approved_plan, q["id"], plan_store.ref_key(r["ref"]), proposed):
+                outside_plan += 1
+                continue
             spec = {"value": desired, "widget": "hidden"} if widget == "hidden" else desired
             changes.append({"id": f"{q['id']}-{i}"[:60], "sop": q["sop"], "title": f"{q['title']} - {r['label']}"[:160],
                             "target": r["ref"], "fields": {q["field"]["name"]: spec}, "section": q["section"], "_label": r["label"]})
+        if outside_plan:
+            self._plan_info["rejected"] = self._plan_info.get("rejected", 0) + outside_plan
         if not changes:
-            item["status"], item["message"] = "ALREADY_OK", "Nothing to change: every record already has this value"
+            item["status"] = "REVIEW" if outside_plan else "ALREADY_OK"
+            item["message"] = (f"{outside_plan} record(s) are not in the approved plan - plan again and approve it."
+                               if outside_plan else "Nothing to change: every record already has this value")
             return
         runner = self._make_runner(changes)
         if isinstance(runner, str):
@@ -821,6 +970,21 @@ class ConfigSync:
                        f"Change limit reached ({cap} automatic changes per run). Run again to continue; nothing was changed here.",
                        section=c.get("section", ""))
         changes = changes[:cap]
+        if self.approved_plan:
+            allowed = []
+            for c in changes:
+                if plan_store.allows_change(self.approved_plan, c):
+                    allowed.append(c)
+                else:
+                    self._plan_info["rejected"] = self._plan_info.get("rejected", 0) + 1
+                    self._item(c["id"], c["sop"], c["title"], "REVIEW",
+                               "Not in the approved plan: this record or its source changed since the plan was approved. "
+                               "Run 'Plan only' again and have it approved.", section=c.get("section", ""))
+            changes = allowed
+        self._final_changes = changes
+        if not changes:
+            self.verdict = "NO AUTOMATIC CHANGES APPLIED" if self._changes else "NO AUTOMATIC CHANGES NEEDED"
+            return
         runner = self._make_runner(changes)
         if isinstance(runner, str):
             for c in changes:
@@ -835,6 +999,62 @@ class ConfigSync:
         if self.settings.mode == "APPLY_AUTO":
             runner.approve_all_remaining()
         await runner.run()
+
+    # ------------------------------------------------------------------ verification after applying (read-only)
+    def _applied_ids(self) -> set:
+        return {i["id"] for i in self._merged() if i["status"] == "APPLIED"}
+
+    async def _verify_pass(self):
+        """Fresh read-only comparison: everything that was applied must now compare identical (SOP 14)."""
+        applied = self._applied_ids()
+        if not (self.settings.verify_pass and self.settings.mode != "PLAN" and applied):
+            return
+        self.reporter.phase("Verification pass (read-only re-comparison)", 90)
+        child = ConfigSync(self.old_portal_url, self.new_portal_url, "", "", settings=replace(self.settings, mode="PLAN"),
+                           reporter=ProgressReporter(), run_id=self.run_id + "-verify", runs_dir=self.runs_dir)
+        child._old, child._new = self._old, self._new
+        child.old_backend, child.new_backend = self.old_backend, self.new_backend
+        child.params, child._shots_enabled = self.params, False
+        child.old_pages = child.new_pages = child.mods_old = child.mods_new = []
+        try:
+            await child._discover()
+        except ContaoError as e:
+            self._item("verification", "14", "Verification pass (read-only re-comparison)", "BLOCKED", f"Could not re-read: {e}")
+            return
+        pending_changes = {c["id"] for c in child._changes}
+        pending_questions = {q["id"] for q in child._questions}
+        applied_q = {i["id"] for i in self._merged() if i["kind"] == "question" and i["status"] == "APPLIED"}
+        remaining = sorted((applied & pending_changes) | (applied_q & pending_questions))
+        not_done = sorted(pending_changes - applied)
+        if remaining:
+            self._item("verification", "14", "Verification pass (read-only re-comparison)", "FAILED",
+                       f"{len(remaining)} applied change(s) still differ on a fresh read: {', '.join(remaining[:10])}",
+                       remaining=remaining, not_applied=not_done)
+        else:
+            self._item("verification", "14", "Verification pass (read-only re-comparison)", "ALREADY_OK",
+                       f"All {len(applied) + len(applied_q)} applied change(s) compare identical to the old portal on a fresh read"
+                       + (f"; {len(not_done)} other change(s) were intentionally not applied." if not_done else "."),
+                       not_applied=not_done)
+
+    async def _public_verification(self, browser):
+        """Compares the public pages of both portals after applying (suffix, links, social icons, footer)."""
+        if not (self.settings.public_check and self.settings.mode != "PLAN" and self._applied_ids()):
+            return
+        checker = self.public_checker
+        if checker is None and browser is not None:
+            from contao_config.public_check import run_public_check
+
+            async def checker(sync):   # noqa: E306
+                return await run_public_check(browser, sync)
+        if checker is None:
+            return
+        self.reporter.phase("Public-side verification (old vs new portal)", 96)
+        try:
+            result = await checker(self)
+        except Exception as e:
+            result = {"status": "REVIEW", "message": f"Public-side check could not run: {type(e).__name__}: {str(e)[:160]}", "details": {}}
+        self._item("public-check", "14", "Public-side verification (old vs new portal)", result["status"], result["message"],
+                   **result.get("details", {}))
 
     # ------------------------------------------------------------------ report
     def _finish(self, started: float) -> Dict[str, Any]:
@@ -856,15 +1076,30 @@ class ConfigSync:
             "applied": counts.get("APPLIED", 0), "planned": counts.get("PLANNED", 0), "already_ok": counts.get("ALREADY_OK", 0),
             "needs_human": human, "problems": sum(counts.get(s, 0) for s in PROBLEM),
         }
+        plan_info = dict(self._plan_info)
+        if self.approved_plan:
+            ap = self.approved_plan.get("approval", {})
+            plan_info.update({"plan_run_id": ap.get("plan_run_id"), "reviewer": ap.get("reviewer"), "approved_at": ap.get("approved_at"),
+                              "fingerprint": self.approved_plan.get("fingerprint")})
         report = {
-            "run_id": self.run_id, "kind": "configuration", "mode": self.mode, "verdict": self.verdict,
+            "run_id": self.run_id, "kind": "configuration", "mode": self.mode, "verdict": self.verdict, "operator": self.operator,
             "generated_at": datetime.now().isoformat(timespec="seconds"), "duration_s": round(time.time() - started, 1),
             "market": self.market, "old_portal_url": self.old_portal_url, "new_portal_url": self.new_portal_url,
             "old_backend_url": self.old_backend, "new_backend_url": self.new_backend, "versions": self.versions,
             "sections": self.settings.sections, "counts": counts, "tiles": tiles, "items": items,
+            "controls": {"plan": plan_info, "backup_confirmed": self.settings.backup_confirmed, "account": self.account,
+                         "privileged_allowed": self.settings.allow_privileged_account, "stored_decisions_used": self.settings.use_decisions,
+                         "backup_files": len(list((self.run_path / "backup").glob("*.json"))) if (self.run_path / "backup").exists() else 0},
             "log": [e["message"] for e in self.reporter.events if e["level"] in ("warn", "error", "phase")][-200:],
         }
         self.run_path.mkdir(parents=True, exist_ok=True)
         (self.run_path / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        if self.mode == "PLAN":
+            plan = plan_store.build_plan({"run_id": self.run_id, "mode": "PLAN", "operator": self.operator, "market": self.market,
+                                          "old_portal_url": self.old_portal_url, "new_portal_url": self.new_portal_url,
+                                          "sections": self.settings.sections}, self._final_changes, self._questions)
+            plan_store.save_plan(self.run_path, plan)
+            report["plan"] = {"fingerprint": plan["fingerprint"], "changes": len(plan["changes"]), "questions": len(plan["questions"])}
+            (self.run_path / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         self._log(f"Report saved: {self.run_path / 'report.json'}")
         return report

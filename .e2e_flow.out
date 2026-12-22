@@ -1,0 +1,48 @@
+PASS  plan run wrote nothing  {'applied': 0, 'planned': 4, 'already_ok': 4, 'needs_human': 19, 'problems': 0}
+PASS  plan.json has a fingerprint  
+PASS  the operator cannot approve their own plan  The plan must be approved by a different person than the operator who created it
+PASS  a second person approves the plan  
+PASS  approved plan may govern an apply  None
+  [2] ALREADY_OK  Contao account: limited editing rights :: The signed-in account sees no administrator modules (users, groups, settings, maintenance...).
+  [3] REVIEW      Page tree: old vs new :: 1 page(s) of the old portal are not in the new portal (intentionally retired pages need owner approv
+  [3] REVIEW      Data collections (urgent messages, external applications...) :: 1 collection(s) compared (editable rows on the first list view); 1 differ, 0 backend module(s) missi
+  [4] REVIEW      Pages: field-by-field comparison :: 5 matching record(s) compared field by field (22 identical field(s)): 1 auto-change(s), 1 + 5 field(
+  [4] APPLIED     Pages: sensitive field 'Alias' differs from the old portal :: Applied to 1 of 1 record(s)
+  [4] APPLIED     Pages: new field 'Searchable' exists only in the new Contao :: Applied to 5 of 5 record(s)
+  [4] APPLIED     Pages: Home :: Saved and verified by re-reading the record
+  [4.1] ALREADY_OK  Root page: language matches the old portal :: old 'en' / new 'en'
+  [4.1] APPLIED     Root page: set URL suffix to .html :: Saved and verified by re-reading the record
+  [5] REVIEW      Frontend modules: old vs new :: 1 module(s) exist in the old portal but not in the new one.
+  [5] REVIEW      Frontend modules: field-by-field comparison :: 2 matching record(s) compared field by field (1 identical field(s)): 0 auto-change(s), 0 + 0 field(s
+  [5.1] APPLIED     Header social icons: pages and order (Instagram, Facebook) :: Saved and verified by re-reading the record
+  [5.2] ALREADY_OK  Header utility icons: pages :: Page list and order already match the old portal.
+  [6] REVIEW      Articles: field-by-field comparison :: 1 matching record(s) compared field by field (1 identical field(s)): 0 auto-change(s), 0 + 0 field(s
+  [6.1] MANUAL      Hero image asset and CSS class :: Human step - the agent never executes this
+  [6.1] APPLIED     Move article 'Home article' from section header to hero_section :: Saved and verified by re-reading the record
+  [7] MANUAL      News list and News Reader modules on their pages :: Human step - the agent never executes this
+  [8] REVIEW      Footer column 1: pages and order :: Expected exactly one matching module in each portal, found 1 in old and 0 in new (the agent never pi
+  [8] REVIEW      Footer column 2: pages and order :: Expected exactly one matching module in each portal, found 0 in old and 0 in new (the agent never pi
+  [8] REVIEW      Footer column 3: pages and order :: Expected exactly one matching module in each portal, found 0 in old and 0 in new (the agent never pi
+  [8] REVIEW      Footer column 4: pages and order :: Expected exactly one matching module in each portal, found 0 in old and 0 in new (the agent never pi
+  [9] MANUAL      Internal / external application modules :: Human step - the agent never executes this
+  [10] ALREADY_OK  Page layouts: field-by-field comparison :: 0 matching record(s) compared field by field (0 identical field(s)): 0 auto-change(s), 0 + 0 field(s
+  [11] MANUAL      Urgent messages: remove obsolete HTML/CSS :: Human step - the agent never executes this
+  [12] MANUAL      Translations and headings :: Human step - the agent never executes this
+  [13] MANUAL      Role synchronisation (MUM owner) :: Human step - the agent never executes this
+  [14] ALREADY_OK  Verification pass (read-only re-comparison) :: All 8 applied change(s) compare identical to the old portal on a fresh read.
+  [14] ALREADY_OK  Public-side verification (old vs new portal) :: Social links, footer links and 4 sampled internal link(s) of the new portal match the old portal.
+  [16] REVIEW      Open questions from the training recordings :: 5 of 5 SOP detail(s) are still unconfirmed: Hero section CSS class, Approved social pages, in displa
+PASS  apply performed the plan (3 SOP + description + alias + searchable)  {'applied': 6, 'planned': 0, 'already_ok': 6, 'needs_human': 17, 'problems': 0}
+PASS  report records the approver  
+PASS  values written  
+PASS  full-form backups written before the writes  10
+PASS  verification pass confirms  All 8 applied change(s) compare identical to the old portal on a fresh read.
+PASS  public-side check matches  Social links, footer links and 4 sampled internal link(s) of the new portal match the old portal.
+PASS  decision remembered for all markets  
+PASS  run is undoable  {'undoable': True, 'reason': '', 'steps': 10}
+PASS  undo restored every value  10 change(s) of run cfg-20261201-000002 restored and verified
+PASS  undo verified by read-back, no problems  {'applied': 10, 'planned': 0, 'already_ok': 1, 'needs_human': 0, 'problems': 0}
+PASS  second undo refused  
+PASS  old portal never written  
+PASS  remembered alias decision reused without asking  ['q-pages-searchable-new'] Applied to 1 of 1 record(s) (stored decision by admin)
+RESULT ALL PASS

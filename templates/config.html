@@ -100,13 +100,30 @@
                     </div>
 
                     <div class="col-12" id="envBox">
-                        <div class="form-check p-2 ps-5 border border-warning rounded bg-warning bg-opacity-10">
+                        <div class="form-check p-2 ps-5 border border-warning rounded bg-warning bg-opacity-10 mb-2">
                             <input class="form-check-input" type="checkbox" id="confirm_environment">
                             <label class="form-check-label" for="confirm_environment">
                                 <b>I confirm the New Portal is the acceptance/test environment I am allowed to configure.</b>
                                 The agent changes only the settings defined in the SOP, re-reads and verifies each one, and restores the previous value if it does not match.
                                 It never publishes, deletes, or changes roles or access.
                             </label>
+                        </div>
+                        <div class="form-check p-2 ps-5 border border-warning rounded bg-warning bg-opacity-10 mb-2">
+                            <input class="form-check-input" type="checkbox" id="confirm_backup">
+                            <label class="form-check-label" for="confirm_backup">
+                                <b>A backup / restore point of the new Contao exists.</b>
+                                The agent also saves a full copy of every record before writing to it (downloadable after the run) and can undo the run.
+                            </label>
+                        </div>
+                        <div class="p-2 border rounded bg-light">
+                            <div class="form-check mb-1">
+                                <input class="form-check-input" type="checkbox" id="require_plan" checked onchange="planChanged()">
+                                <label class="form-check-label" for="require_plan"><b>Require an approved plan</b> (recommended): run <i>Plan only</i> first, a second person approves it, then apply exactly that plan.</label>
+                            </div>
+                            <div id="planPicker">
+                                <select class="form-select form-select-sm" id="plan_run_id"><option value="">- select an approved plan -</option></select>
+                                <div class="small text-muted mt-1" id="planHint"></div>
+                            </div>
                         </div>
                     </div>
 
@@ -121,6 +138,10 @@
                                 <div class="col-md-2"><label class="form-label small fw-bold">Slow motion (ms)</label>
                                     <input type="number" class="form-control form-control-sm" id="slow_mo_ms" value="250" min="0" max="2000" step="50"></div>
                                 <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="ignore_tls_errors"><label class="form-check-label small text-danger" for="ignore_tls_errors">Ignore TLS certificate errors (not recommended)</label></div></div>
+                                <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="allow_privileged"><label class="form-check-label small text-danger" for="allow_privileged">Allow a privileged (administrator) Contao account (not recommended)</label></div></div>
+                                <div class="col-md-4"><div class="form-check"><input class="form-check-input" type="checkbox" id="use_decisions" checked><label class="form-check-label small" for="use_decisions">Reuse remembered decisions</label></div></div>
+                                <div class="col-md-4"><div class="form-check"><input class="form-check-input" type="checkbox" id="verify_pass" checked><label class="form-check-label small" for="verify_pass">Verify after applying (read-only re-comparison)</label></div></div>
+                                <div class="col-md-4"><div class="form-check"><input class="form-check-input" type="checkbox" id="public_check" checked><label class="form-check-label small" for="public_check">Compare the public portals after applying</label></div></div>
                                 <div class="col-12">
                                     <label class="form-label small fw-bold">Sections compared field by field</label>
                                     <div class="d-flex flex-wrap gap-3">
@@ -146,6 +167,26 @@
         </div>
     </div>
 
+    <!-- SOP parameters and remembered decisions -->
+    <div class="card" id="settingsCard">
+        <div class="card-header"><a class="text-decoration-none text-dark" data-bs-toggle="collapse" href="#settingsBody"><i class="fa-solid fa-clipboard-list me-2 text-danger"></i>SOP parameters (open questions) &amp; remembered decisions <small class="text-muted fw-normal">- click to expand</small></a></div>
+        <div class="collapse" id="settingsBody">
+            <div class="card-body">
+                <h6>Open questions from the training recordings</h6>
+                <p class="small text-muted">Confirmed values unlock automation (approved social pages) and appear in the matching manual steps. Leave a field empty to clear it.</p>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-4"><label class="form-label small fw-bold">Applies to</label>
+                        <select class="form-select form-select-sm" id="paramScope"><option value="default">All markets</option><option value="market">This market (from the New Portal URL)</option></select></div>
+                </div>
+                <div class="row g-2" id="paramFields"></div>
+                <div class="mt-2"><button type="button" class="btn btn-sm btn-outline-dark" onclick="saveParameters()"><i class="fa-solid fa-floppy-disk me-1"></i>Save parameters</button> <span class="small ms-2" id="paramMsg"></span></div>
+                <hr>
+                <h6>Remembered decisions</h6>
+                <div id="decisionList" class="small"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Live run -->
     <div class="card loader-box" id="loader">
         <div class="d-flex justify-content-between align-items-center mb-2 text-start">
@@ -165,6 +206,8 @@
     <!-- Results -->
     <div id="resultsSection" style="display: none;">
         <div id="verdictBanner"></div>
+        <div id="controlsBox"></div>
+        <div id="planReviewBox"></div>
 
         <div class="row g-3 mb-4">
             <div class="col-6 col-md"><div class="kpi-tile" style="border-left-color:#198754" onclick="setFilter('APPLIED')" id="tile-APPLIED"><div class="kpi-val text-success" id="kpiApplied">0</div><div class="kpi-label text-success">Applied</div><div class="kpi-sub">Saved and verified</div></div></div>
@@ -184,6 +227,8 @@
                     <a class="btn btn-outline-dark" id="exportHtml" href="#"><i class="fa-solid fa-file-lines me-1"></i>Export report (HTML + screenshots)</a>
                     <a class="btn btn-outline-secondary" id="exportCsv" href="#"><i class="fa-solid fa-file-csv me-1"></i>CSV</a>
                     <a class="btn btn-outline-secondary" id="exportJson" href="#"><i class="fa-solid fa-file-code me-1"></i>JSON</a>
+                    <a class="btn btn-outline-secondary" id="exportBackup" href="#" style="display:none"><i class="fa-solid fa-box-archive me-1"></i>Backup</a>
+                    <button class="btn btn-outline-danger" id="undoBtn" style="display:none" onclick="openUndo()"><i class="fa-solid fa-rotate-left me-1"></i>Undo this run</button>
                 </div>
             </div>
             <div class="card-body p-4">
@@ -217,6 +262,24 @@
     </div>
 </div>
 
+<!-- Undo -->
+<div class="modal fade" id="undoModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header bg-danger text-white"><h5 class="modal-title"><i class="fa-solid fa-rotate-left me-2"></i>Undo this run</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body">
+        <p class="small" id="undoInfo"></p>
+        <p class="small text-muted">Every field this run changed is set back to the value recorded before it. A record someone edited since is left alone. Nothing is deleted. Sign in with the Contao account again:</p>
+        <input class="form-control form-control-sm mb-2" id="undoUser" autocomplete="off" placeholder="Contao username">
+        <input type="password" class="form-control form-control-sm mb-2" id="undoPass" autocomplete="new-password" placeholder="Contao password">
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="undoConfirm"><label class="form-check-label small" for="undoConfirm">Yes, restore the previous values on the new portal.</label></div>
+        <div class="text-danger small mt-2" id="undoError"></div>
+      </div>
+      <div class="modal-footer"><button class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button><button class="btn btn-danger btn-sm" id="undoGo" onclick="startUndo()">Undo</button></div>
+    </div>
+  </div>
+</div>
+
 <!-- Item details with screenshots -->
 <div class="modal fade" id="itemModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-xl modal-dialog-scrollable">
@@ -240,21 +303,37 @@ let jobId = null, lastEventN = -1, report = null, modal = null, lastState = null
 function resetAll() {
     if (jobId) { navigator.sendBeacon('/api/jobs/' + jobId + '/cancel'); jobId = null; }
     report = null; lastState = null;
-    ['itemsBody', 'liveItems', 'loaderLog', 'resultLog', 'verdictBanner', 'approveBox', 'questionBox'].forEach(id => { const e = $(id); if (e) { e.innerHTML = ''; e.textContent = ''; } });
+    ['itemsBody', 'liveItems', 'loaderLog', 'resultLog', 'verdictBanner', 'approveBox', 'questionBox', 'controlsBox', 'planReviewBox'].forEach(id => { const e = $(id); if (e) { e.innerHTML = ''; e.textContent = ''; } });
     $('approveBox').style.display = 'none'; $('questionBox').style.display = 'none';
     $('resultsSection').style.display = 'none'; $('loader').style.display = 'none'; $('formCard').style.display = 'block';
     $('old_portal_url').value = DEFAULTS.old; $('new_portal_url').value = DEFAULTS.neu;
     ['username', 'password', 'old_backend_url', 'new_backend_url', 'itemSearch'].forEach(id => $(id).value = '');
-    $('mode').value = 'APPLY_AUTO'; $('confirm_environment').checked = false; $('watch_live').checked = true;
-    $('slow_mo_ms').value = 250; $('ignore_tls_errors').checked = false; $('itemFilter').value = 'ALL'; $('sectionFilter').value = '';
+    $('mode').value = 'PLAN'; $('confirm_environment').checked = false; $('confirm_backup').checked = false; $('watch_live').checked = true;
+    $('require_plan').checked = true; $('plan_run_id').value = '';
+    $('slow_mo_ms').value = 250; $('ignore_tls_errors').checked = false; $('allow_privileged').checked = false;
+    $('use_decisions').checked = true; $('verify_pass').checked = true; $('public_check').checked = true;
+    $('itemFilter').value = 'ALL'; $('sectionFilter').value = '';
     $('max_records').value = 60; $('max_changes').value = 40;
     document.querySelectorAll('.sec-box').forEach(b => b.checked = b.value !== 'news-archives');
-    modeChanged(); switchTab('Items');
+    modeChanged(); switchTab('Items'); loadPlans(); loadSettings();
 }
 function modeChanged() {
     const plan = $('mode').value === 'PLAN';
     $('envBox').style.display = plan ? 'none' : 'block';
     $('btnStartText').innerHTML = plan ? 'Compare &amp; Plan' : 'Compare &amp; Configure';
+    planChanged();
+}
+function planChanged() { $('planPicker').style.display = $('require_plan').checked ? 'block' : 'none'; }
+
+async function loadPlans(select) {
+    try {
+        const plans = await (await fetch('/api/config/plans', { cache: 'no-store' })).json();
+        const sel = $('plan_run_id'), keep = select || sel.value;
+        sel.innerHTML = '<option value="">- select an approved plan -</option>' + plans.map(p =>
+            `<option value="${esc(p.run_id)}">${esc(p.run_id)} - ${p.changes} change(s), ${p.questions} question(s) - approved by ${esc(p.reviewer)} (${esc(p.approved_at)})</option>`).join('');
+        sel.value = keep && plans.some(p => p.run_id === keep) ? keep : '';
+        $('planHint').textContent = plans.length ? '' : 'No approved plan yet: run "Plan only", have a second person approve it in the results, then come back.';
+    } catch (e) {}
 }
 document.addEventListener('DOMContentLoaded', () => { modal = new bootstrap.Modal($('itemModal')); resetAll(); });
 window.addEventListener('pageshow', e => { if (e.persisted) resetAll(); });
@@ -273,13 +352,21 @@ $('configForm').addEventListener('submit', async e => {
     const payload = {
         old_portal_url: $('old_portal_url').value.trim(), new_portal_url: $('new_portal_url').value.trim(),
         username: $('username').value.trim(), password: $('password').value,
-        mode, confirm_environment: $('confirm_environment').checked, headless: !watch,
+        mode, confirm_environment: $('confirm_environment').checked, confirm_backup: $('confirm_backup').checked,
+        require_plan: $('require_plan').checked, plan_run_id: $('plan_run_id').value || null, headless: !watch,
         slow_mo_ms: parseInt($('slow_mo_ms').value, 10) || 0, ignore_tls_errors: $('ignore_tls_errors').checked,
         old_backend_url: $('old_backend_url').value.trim() || null, new_backend_url: $('new_backend_url').value.trim() || null,
         sections: Array.from(document.querySelectorAll('.sec-box')).filter(b => b.checked).map(b => b.value),
-        max_records: parseInt($('max_records').value, 10) || 60, max_changes: parseInt($('max_changes').value, 10) || 40
+        max_records: parseInt($('max_records').value, 10) || 60, max_changes: parseInt($('max_changes').value, 10) || 40,
+        allow_privileged_account: $('allow_privileged').checked, use_decisions: $('use_decisions').checked,
+        verify_pass: $('verify_pass').checked, public_check: $('public_check').checked
     };
     if (!payload.sections.length) { alert('Select at least one section to compare.'); return; }
+    await runJob('/api/config/jobs', payload, watch);
+});
+
+// Starts a job (a run or an undo), follows it live and shows its report.
+async function runJob(url, payload, watch) {
     report = null; lastState = null; lastEventN = -1;
     $('resultsSection').style.display = 'none'; $('formCard').style.display = 'none'; $('loader').style.display = 'block';
     $('loaderLog').textContent = ''; $('liveItems').innerHTML = ''; $('approveBox').style.display = 'none';
@@ -288,8 +375,8 @@ $('configForm').addEventListener('submit', async e => {
         ? '<i class="fa-solid fa-eye me-1"></i>Two browser windows opened: <b>OLD portal (grey banner)</b> and <b>NEW portal (pink banner)</b>. The agent highlights each setting in orange as it reads or changes it. If the login asks for MFA, complete it in the window.'
         : 'Running in the background (headless).';
     try {
-        const res = await fetch('/api/config/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), cache: 'no-store' });
-        $('password').value = '';
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), cache: 'no-store' });
+        $('password').value = ''; $('undoPass').value = '';
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error((Array.isArray(err.detail) ? err.detail.map(d => d.msg).join('; ') : err.detail) || 'Could not start the run');
@@ -301,9 +388,9 @@ $('configForm').addEventListener('submit', async e => {
     } catch (err) {
         alert('Configuration error: ' + err.message);
     } finally {
-        jobId = null; $('loader').style.display = 'none'; $('formCard').style.display = 'block';
+        jobId = null; $('loader').style.display = 'none'; $('formCard').style.display = 'block'; loadPlans(); loadSettings();
     }
-});
+}
 
 async function poll(id) {
     while (id === jobId) {
@@ -351,13 +438,14 @@ function renderQuestion(q) {
         <div class="small text-muted mb-2">${q.kind === 'new-field' ? 'This field exists only in the new Contao, so there is no old value to copy. Choose a value, or skip.' : 'This is a sensitive or renamed setting. Approve to copy the old portal value shown, or skip.'}</div>
         <table class="table table-sm mb-2"><thead><tr><th>Record</th><th>Current (new)</th>${q.kind === 'approval' ? '<th>Proposed (from old)</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>${more}
         ${input}
+        <div class="small mb-2">Remember this decision: <select id="qRemember" class="form-select form-select-sm d-inline-block w-auto ms-1"><option value="no">No - ask again next time</option><option value="market">For this market</option><option value="all">For all markets</option></select></div><br>
         <button class="btn btn-success btn-sm me-2" onclick="answer('${esc(q.id)}','apply')"><i class="fa-solid fa-check me-1"></i>${q.kind === 'new-field' ? 'Apply this value' : 'Approve and apply'}</button>
         <button class="btn btn-outline-secondary btn-sm" onclick="answer('${esc(q.id)}','skip')">Skip</button>`;
 }
 async function answer(qid, decision) {
-    const el = $('qValue');
+    const el = $('qValue'), rem = $('qRemember');
     const res = await fetch(`/api/config/jobs/${jobId}/questions/${encodeURIComponent(qid)}/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, value: el ? el.value : null }) });
+        body: JSON.stringify({ decision, value: el ? el.value : null, remember: rem ? rem.value : 'no' }) });
     if (!res.ok) { const e = await res.json().catch(() => ({})); alert(e.detail || 'Could not send the answer'); return; }
     $('questionBox').dataset.qid = ''; $('questionBox').style.display = 'none';
 }
@@ -402,10 +490,104 @@ function renderReport(r) {
         <div class="small text-muted">Old backend: ${esc(r.old_backend_url)}${r.versions && r.versions.old ? ' (Contao ' + esc(r.versions.old) + ')' : ''} &middot; New backend: ${esc(r.new_backend_url)}${r.versions && r.versions.new ? ' (Contao ' + esc(r.versions.new) + ')' : ''}</div></div>`;
     const base = `/api/config/runs/${encodeURIComponent(r.run_id)}/export.`;
     $('exportHtml').href = base + 'html'; $('exportCsv').href = base + 'csv'; $('exportJson').href = base + 'json';
+    renderControls(r);
     $('resultLog').textContent = (r.log || []).join('\n');
     $('itemFilter').value = 'ALL'; $('itemSearch').value = '';
     renderItems(); switchTab('Items');
 }
+
+function renderControls(r) {
+    const c = r.controls || {}, p = c.plan || {}, apply = r.mode !== 'PLAN' && r.kind === 'configuration';
+    const lines = [];
+    if (apply) {
+        lines.push(p.plan_run_id ? `<i class="fa-solid fa-user-check text-success me-1"></i>Plan <b>${esc(p.plan_run_id)}</b> approved by <b>${esc(p.reviewer)}</b> (${esc(p.approved_at)})${p.rejected ? ` &middot; <span class="text-danger">${p.rejected} change(s) were not in the plan and were not applied</span>` : ''}`
+                                : '<i class="fa-solid fa-triangle-exclamation text-warning me-1"></i>No approved plan was required for this run');
+        lines.push(`<i class="fa-solid ${c.backup_confirmed ? 'fa-circle-check text-success' : 'fa-triangle-exclamation text-warning'} me-1"></i>Backup / restore point ${c.backup_confirmed ? 'confirmed by the operator' : 'NOT confirmed'} &middot; ${c.backup_files || 0} record backup(s) written before changes`);
+        const a = c.account || {};
+        lines.push(`<i class="fa-solid ${a.privileged ? 'fa-triangle-exclamation text-warning' : 'fa-circle-check text-success'} me-1"></i>Contao account: ${a.privileged ? 'PRIVILEGED (' + esc((a.modules || []).join(', ')) + ')' : 'limited editing rights'}`);
+    }
+    $('controlsBox').innerHTML = lines.length ? `<div class="card"><div class="card-body py-2 small">${lines.map(l => `<div>${l}</div>`).join('')}</div></div>` : '';
+
+    const backup = $('exportBackup');
+    backup.style.display = apply && (c.backup_files || 0) > 0 ? 'inline-block' : 'none';
+    backup.href = `/api/config/runs/${encodeURIComponent(r.run_id)}/backup.json`;
+    $('undoBtn').style.display = 'none';
+    if (apply && (r.tiles || {}).applied > 0) {
+        fetch(`/api/config/runs/${encodeURIComponent(r.run_id)}/undo`, { cache: 'no-store' }).then(x => x.json()).then(u => {
+            if (report && report.run_id === r.run_id && u.undoable) { $('undoBtn').style.display = 'inline-block'; $('undoInfo').textContent = `${u.steps} verified change step(s) of run ${r.run_id} will be restored.`; }
+        }).catch(() => {});
+    }
+    renderPlanReview(r);
+}
+
+async function renderPlanReview(r) {
+    const box = $('planReviewBox');
+    box.innerHTML = '';
+    if (r.mode !== 'PLAN' || !r.plan) return;
+    let info = null;
+    try { info = await (await fetch(`/api/config/runs/${encodeURIComponent(r.run_id)}/plan`, { cache: 'no-store' })).json(); } catch (e) { return; }
+    if (!report || report.run_id !== r.run_id) return;
+    const ap = info.approval && info.approval.fingerprint === info.plan.fingerprint ? info.approval : null;
+    box.innerHTML = `<div class="card border-${ap ? 'success' : 'warning'}"><div class="card-body">
+        <div class="fw-bold mb-1"><i class="fa-solid fa-user-check me-1"></i>Plan review (second person)</div>
+        <div class="small mb-2">${info.plan.changes.length} change(s) and ${info.plan.questions.length} question(s) are in this plan. Fingerprint <code>${esc(info.plan.fingerprint.slice(0, 16))}</code>. Planned by <b>${esc(info.plan.operator)}</b>.
+            Only a plan approved by a different person can govern an apply run, and the apply will do exactly what is in it.</div>
+        ${ap ? `<div class="text-success fw-bold"><i class="fa-solid fa-circle-check me-1"></i>Approved by ${esc(ap.reviewer)} on ${esc(ap.approved_at)}</div>
+                <button class="btn btn-sm btn-mazda mt-2" onclick="useThisPlan('${esc(r.run_id)}')">Use this plan to apply</button>`
+            : `<div class="input-group input-group-sm" style="max-width:520px"><input class="form-control" id="reviewerName" autocomplete="off" placeholder="Reviewer's name (not the operator)">
+                <button class="btn btn-warning" onclick="approvePlan('${esc(r.run_id)}')">Approve plan</button></div><div class="small text-danger mt-1" id="reviewError"></div>`}
+        </div></div>`;
+}
+async function approvePlan(runId) {
+    const res = await fetch(`/api/config/runs/${encodeURIComponent(runId)}/approve-plan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewer: $('reviewerName').value.trim() }) });
+    if (!res.ok) { const e = await res.json().catch(() => ({})); $('reviewError').textContent = Array.isArray(e.detail) ? e.detail.map(d => d.msg).join('; ') : (e.detail || 'Could not approve'); return; }
+    await loadPlans(runId); renderPlanReview(report);
+}
+function useThisPlan(runId) {
+    $('mode').value = 'APPLY_AUTO'; $('require_plan').checked = true; modeChanged();
+    loadPlans(runId).then(() => { $('plan_run_id').value = runId; window.scrollTo({ top: 0, behavior: 'smooth' }); });
+}
+
+// ------------------------------------------------------------------ undo
+function openUndo() { $('undoError').textContent = ''; $('undoConfirm').checked = false; new bootstrap.Modal($('undoModal')).show(); }
+async function startUndo() {
+    if (!report) return;
+    if (!$('undoConfirm').checked) { $('undoError').textContent = 'Tick the confirmation first.'; return; }
+    const user = $('undoUser').value.trim(), pass = $('undoPass').value;
+    if (!user || !pass) { $('undoError').textContent = 'Enter the Contao username and password.'; return; }
+    const runId = report.run_id;
+    bootstrap.Modal.getInstance($('undoModal')).hide();
+    await runJob(`/api/config/runs/${encodeURIComponent(runId)}/undo`,
+        { username: user, password: pass, confirm: true, headless: !$('watch_live').checked, slow_mo_ms: parseInt($('slow_mo_ms').value, 10) || 0,
+          ignore_tls_errors: $('ignore_tls_errors').checked, allow_privileged_account: $('allow_privileged').checked }, $('watch_live').checked);
+}
+
+// ------------------------------------------------------------------ SOP parameters and remembered decisions
+let paramSchema = {};
+async function loadSettings() {
+    try {
+        const p = await (await fetch('/api/config/parameters', { cache: 'no-store' })).json();
+        paramSchema = p.schema;
+        const vals = p.values.default || {};
+        $('paramFields').innerHTML = Object.entries(p.schema).map(([k, s]) => `<div class="col-md-6"><label class="form-label small fw-bold mb-0">${esc(s.label)}</label>
+            <div class="small text-muted">Ask: ${esc(s.owner)} &middot; SOP ${esc(s.sop)}</div>
+            <input class="form-control form-control-sm param-input" data-param="${esc(k)}" value="${esc(Array.isArray(vals[k]) ? vals[k].join(', ') : (vals[k] || ''))}" placeholder="${s.kind === 'list' ? 'Comma-separated page titles' : ''}" title="${esc(s.question)}"></div>`).join('');
+        const d = await (await fetch('/api/config/decisions', { cache: 'no-store' })).json();
+        $('decisionList').innerHTML = d.length ? `<table class="table table-sm"><thead><tr><th>Question</th><th>Decision</th><th>Value</th><th>Scope</th><th>By</th><th></th></tr></thead><tbody>${d.map(x =>
+            `<tr><td>${esc(x.label)}</td><td>${esc(x.decision)}</td><td class="val">${esc(x.value || '')}</td><td>${esc(x.market || 'all markets')}</td><td>${esc(x.by)} ${esc(x.at)}</td><td><button class="btn btn-sm btn-outline-danger py-0" onclick="deleteDecision('${esc(x.id)}')">Forget</button></td></tr>`).join('')}</tbody></table>`
+            : '<span class="text-muted">None yet. Choose "Remember this decision" when you answer a question.</span>';
+    } catch (e) {}
+}
+async function saveParameters() {
+    const market = (new URL($('new_portal_url').value, location.href).hostname.split('.')[0] || '').toLowerCase();
+    const scope = $('paramScope').value === 'market' ? market : 'default';
+    const values = {};
+    document.querySelectorAll('.param-input').forEach(i => { values[i.dataset.param] = i.value; });
+    const res = await fetch('/api/config/parameters', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope, values }) });
+    const e = res.ok ? null : await res.json().catch(() => ({}));
+    $('paramMsg').innerHTML = res.ok ? '<span class="text-success">Saved.</span>' : `<span class="text-danger">${esc(e.detail || 'Could not save')}</span>`;
+}
+async function deleteDecision(id) { await fetch('/api/config/decisions/' + encodeURIComponent(id), { method: 'DELETE' }); loadSettings(); }
 function setFilter(group) { $('itemFilter').value = group; switchTab('Items'); renderItems(); }
 function switchTab(name) {
     ['Items', 'Log'].forEach(n => { $('section' + n).style.display = n === name ? 'block' : 'none'; $('tabBtn' + n).classList.toggle('active', n === name); });
@@ -442,6 +624,11 @@ function sectionDetails(d) {
     if ((d.form_differences || []).length) h += '<h6>Form sections and buttons missing in the new Contao</h6>' + table(['Record', 'Sections missing', 'Buttons missing'], d.form_differences, r => [esc(r.record), esc((r.legends_missing || []).join(', ')), esc((r.buttons_missing || []).join(', '))]);
     if ((d.results || []).length) h += '<h6>Applied per record</h6>' + table(['Record', 'Before', 'After', 'Status', 'Note'], d.results, r => [esc(r.record), `<span class="diff-old val">${esc(r.before)}</span>`, `<span class="diff-new val">${esc(r.after)}</span>`, `<span class="st st-${esc(r.status)}">${esc(r.status)}</span>`, esc(r.note)]);
     if (d.question) h += `<h6>${d.question.kind === 'new-field' ? 'Records that have this new field' : 'Proposed changes'}</h6>` + table(['Record', 'Current (new)', ...(d.question.kind === 'approval' ? ['Proposed (from old)'] : [])], d.question.rows, r => [esc(r.record), `<span class="val">${esc(r.current)}</span>`, ...(d.question.kind === 'approval' ? [`<span class="val">${esc(r.proposed)}</span>`] : [])]);
+    if (d.parameter_rows) h += table(['Parameter', 'Ask', 'SOP', 'Status', 'Value'], d.parameter_rows, r => [esc(r.label) + `<div class="text-muted">${esc(r.question)}</div>`, esc(r.owner), esc(r.sop),
+        `<span class="st st-${r.resolved ? 'ALREADY_OK' : 'REVIEW'}">${r.resolved ? 'confirmed' : 'OPEN'}</span>`, esc(Array.isArray(r.value) ? r.value.join(', ') : (r.value || ''))]);
+    h += listBlock('Applied changes that still differ on a fresh read', d.remaining, 'danger') + listBlock('Changes intentionally not applied', d.not_applied, 'secondary')
+       + listBlock('Administrator modules visible to this account', d.modules, 'warning text-dark') + listBlock('Social links missing in the new portal', d.missing_social, 'danger')
+       + listBlock('Footer links missing in the new portal', d.missing_footer, 'danger');
     return h;
 }
 function openItem(idx) {

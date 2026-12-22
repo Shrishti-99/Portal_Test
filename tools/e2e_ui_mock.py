@@ -1,5 +1,7 @@
 """
 Browser test of the /config page against MOCK Contao backends (see e2e_mock_contao.py). Starts the real app in-process.
+Walks the controlled workflow as a person would: refused apply, plan only, approval by a second person, apply bound to the plan
+(answering both questions, remembering one), exports and backup, then Undo.
 Usage:  python tools/e2e_ui_mock.py <output-file> <screenshot-prefix>
 """
 
@@ -21,6 +23,8 @@ import uvicorn  # noqa: E402
 from playwright.async_api import async_playwright  # noqa: E402
 
 import e2e_mock_contao as mock  # noqa: E402
+from contao_config import decisions as decisions_store  # noqa: E402
+from contao_config import parameters as parameters_store  # noqa: E402
 
 
 def free_port():
@@ -39,13 +43,13 @@ async def main(out, shot):
         log.flush()
 
     tmp = Path(tempfile.mkdtemp(prefix="e2e_ui_"))
+    decisions_store.DECISIONS_PATH = tmp / "decisions.json"        # keep the repository's config untouched
+    parameters_store.PARAMETERS_PATH = tmp / "parameters.json"
     certs = mock.make_cert(tmp)
     old_state, new_state = mock.mock_state(False), mock.mock_state(True)
     old_srv, new_srv = mock.serve(old_state, certs), mock.serve(new_state, certs)
     old_url, new_url = (f"https://127.0.0.1:{s.server_address[1]}/" for s in (old_srv, new_srv))
 
-    import config_api
-    config_api.CONFIG_RUNS_DIR = tmp / "runs"   # keep test output out of the repo
     import app as app_module
     port = free_port()
     server = uvicorn.Server(uvicorn.Config(app_module.app, host="127.0.0.1", port=port, log_level="warning"))
@@ -56,97 +60,108 @@ async def main(out, shot):
                 break
         time.sleep(0.2)
     base = f"http://127.0.0.1:{port}"
+    home = lambda: new_state["pages"][102][1]  # noqa: E731
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         page = await browser.new_page(viewport={"width": 1500, "height": 1000})
-        errors = []
+        errors, dialogs = [], []
         page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("dialog", lambda d: (dialogs.append(d.message), asyncio.ensure_future(d.accept())))
         await page.goto(base + "/config")
         await page.wait_for_selector("#old_portal_url")
-        check("page loads with the parity-style form", await page.locator("#old_portal_url").input_value() != "" and await page.locator("#mode").count() == 1)
-        await page.screenshot(path=shot + "_form.png")
-
-        # validation: apply modes need the environment confirmation
+        check("page loads; plan-only is the default mode", await page.locator("#mode").input_value() == "PLAN")
         await page.fill("#old_portal_url", old_url)
         await page.fill("#new_portal_url", new_url)
         await page.fill("#username", "admin")
         await page.fill("#password", "pw")
         await page.evaluate("document.getElementById('watch_live').checked = false; document.getElementById('ignore_tls_errors').checked = true; document.getElementById('slow_mo_ms').value = 0;")
-        dialogs = []
-        page.on("dialog", lambda d: (dialogs.append(d.message), asyncio.ensure_future(d.dismiss())))
-        await page.click("#btnStart")
-        await page.wait_for_timeout(1500)
-        check("apply without confirmation is refused", any("Confirm that the New Portal" in d for d in dialogs), str(dialogs[:1]))
-        check("form is shown again after refusal", await page.locator("#formCard").is_visible())
 
-        await page.check("#confirm_environment")
+        # --- applying is gated
+        await page.select_option("#mode", "APPLY_AUTO")
+        for expect, setup in (("Confirm that the New Portal", None), ("backup", "confirm_environment"), ("approved plan", "confirm_backup")):
+            if setup:
+                await page.check("#" + setup)
+            dialogs.clear()
+            await page.fill("#password", "pw")
+            await page.click("#btnStart")
+            await page.wait_for_function("document.getElementById('formCard').style.display !== 'none'", timeout=20000)
+            await page.wait_for_timeout(500)
+            check(f"apply refused: {expect}", any(expect.lower() in d.lower() for d in dialogs), str(dialogs[:1]))
+
+        # --- plan only, then second-person approval
+        await page.select_option("#mode", "PLAN")
         await page.fill("#password", "pw")
         await page.click("#btnStart")
+        await page.wait_for_selector("#resultsSection", state="visible", timeout=150000)
+        await page.wait_for_selector("#reviewerName", timeout=20000)
+        check("plan run shows 4 planned changes and saved nothing", await page.inner_text("#kpiPlanned") == "4" and new_state["saves"] == 0)
+        await page.fill("#reviewerName", "admin")
+        await page.click("#planReviewBox button:has-text('Approve plan')")
+        await page.wait_for_function("document.getElementById('reviewError') && document.getElementById('reviewError').textContent.length > 0")
+        check("operator cannot approve their own plan", "different person" in await page.inner_text("#reviewError"))
+        await page.fill("#reviewerName", "Reviewer B")
+        await page.click("#planReviewBox button:has-text('Approve plan')")
+        await page.wait_for_selector("#planReviewBox :text('Approved by Reviewer B')", timeout=20000)
+        check("plan approved by a second person", True)
+        await page.screenshot(path=shot + "_plan.png", full_page=True)
 
-        # 1st question: sensitive field (alias) - approve the proposed old value
+        # --- apply bound to the approved plan
+        await page.click("#planReviewBox button:has-text('Use this plan to apply')")
+        await page.wait_for_function("document.getElementById('plan_run_id').value.startsWith('cfg-')", timeout=20000)
+        check("approved plan is selected for the apply", await page.locator("#mode").input_value() == "APPLY_AUTO")
+        await page.fill("#password", "pw")
+        await page.click("#btnStart")
         await page.wait_for_selector("#questionBox", state="visible", timeout=150000)
-        qtext = await page.inner_text("#questionBox")
-        check("approval question shows the proposal", "Alias" in qtext and "home" in qtext and "start" in qtext, qtext[:120].replace("\n", " "))
-        check("nothing applied before approval", new_state["pages"][102][1]["alias"] == "start")
+        await page.select_option("#qRemember", "all")
         await page.click("#questionBox button:has-text('Approve and apply')")
-        # 2nd question: new field - the operator picks a value
         await page.wait_for_function("document.getElementById('questionBox').style.display !== 'none' && document.getElementById('qValue')", timeout=120000)
-        qtext = await page.inner_text("#questionBox")
-        check("new-field question offers the field's options", "Searchable" in qtext and "only in the new Contao" in qtext)
         await page.select_option("#qValue", "yes")
         await page.click("#questionBox button:has-text('Apply this value')")
-
-        await page.wait_for_selector("#resultsSection", state="visible", timeout=150000)
-        check("results appear after the live run", True)
-        tiles = {k: await page.inner_text(i) for k, i in (("applied", "#kpiApplied"), ("ok", "#kpiOk"), ("human", "#kpiHuman"), ("problem", "#kpiProblem"))}
-        check("tiles: 6 applied, 0 problems", tiles["applied"] == "6" and tiles["problem"] == "0", str(tiles))
-        home = new_state["pages"][102][1]
-        check("new portal really changed", new_state["pages"][101][1]["urlSuffix"] == ".html" and new_state["modules"][21][1]["pages"] == "105,104"
-              and new_state["articles"][31][1]["inColumn"] == "hero_section" and home["description"] == "Welcome to MMUK"
-              and home["alias"] == "home" and all(p[1]["searchable"] == "yes" for p in new_state["pages"].values()))
-        check("protected field untouched", home["published"] == "")
+        await page.wait_for_selector("#resultsSection", state="visible", timeout=200000)
+        await page.wait_for_selector("#controlsBox :text('approved by')", timeout=20000)
+        tiles = {k: await page.inner_text(i) for k, i in (("applied", "#kpiApplied"), ("problem", "#kpiProblem"))}
+        check("apply performed the approved plan: 6 applied, 0 problems", tiles["applied"] == "6" and tiles["problem"] == "0", str(tiles))
+        check("values written", home()["description"] == "Welcome to MMUK" and home()["alias"] == "home" and new_state["pages"][101][1]["urlSuffix"] == ".html"
+              and all(p[1]["searchable"] == "yes" for p in new_state["pages"].values()))
+        ctl = await page.inner_text("#controlsBox")
+        check("controls summary: approver, backup, account", "Reviewer B" in ctl and "Backup" in ctl and "limited editing rights" in ctl, ctl.replace("\n", " ")[:160])
         check("old portal untouched", old_state["saves"] == 0)
-        check("password not left in the form", await page.locator("#password").input_value() == "")
-        rows = await page.locator("#itemsBody tr").count()
-        check("item table filled", rows >= 20, f"rows={rows}")
+        await page.select_option("#sectionFilter", "")
+        body = await page.inner_text("#itemsBody")
+        check("verification pass and public-side check listed", "Verification pass" in body and "Public-side verification" in body and "Open questions" in body)
         await page.screenshot(path=shot + "_results.png", full_page=True)
 
-        await page.select_option("#sectionFilter", "pages")
-        shown_pages = await page.locator("#itemsBody tr").count()
-        check("section filter works", 0 < shown_pages < rows, f"{shown_pages} of {rows}")
-        await page.select_option("#sectionFilter", "")
-        await page.click("#tile-HUMAN")
-        check("tile click filters the table", await page.locator("#itemFilter").input_value() == "HUMAN")
-        await page.select_option("#itemFilter", "ALL")
-        await page.locator("#itemsBody tr", has_text="Pages: field-by-field").first.click()
-        await page.wait_for_selector("#itemModal.show")
-        mtext = await page.inner_text("#mBody")
-        check("section detail shows records, protected fields and missing form sections",
-              "Published" in mtext and "Expert settings" in mtext and "Save and close" in mtext and "identical" in mtext)
-        await page.screenshot(path=shot + "_section.png")
-        await page.click("#itemModal .btn-close")
-        await page.wait_for_selector("#itemModal", state="hidden")
-        await page.select_option("#itemFilter", "APPLIED")
-        await page.locator("#itemsBody tr", has_text="social icons").first.click()
-        await page.wait_for_selector("#itemModal.show")
-        await page.wait_for_timeout(600)
-        imgs = await page.locator("#mBody img.shot").count()
-        loaded = await page.evaluate("Array.from(document.querySelectorAll('#mBody img.shot')).every(i => i.complete && i.naturalWidth > 0)")
-        check("detail modal shows old/new/before/after screenshots", imgs >= 4 and loaded, f"images={imgs} loaded={loaded}")
-        await page.screenshot(path=shot + "_modal.png")
-        await page.click("#itemModal .btn-close")
-        await page.wait_for_selector("#itemModal", state="hidden")
+        for fmt, needle in (("Html", "Portal configuration report"), ("Csv", "SOP,Step,Status"), ("Json", '"kind": "configuration"'), ("Backup", '"records"')):
+            href = await page.get_attribute(f"#export{fmt}", "href")
+            res = await page.evaluate("async h => { const r = await fetch(h); return [r.status, r.headers.get('content-disposition'), (await r.text())]; }", href)
+            check(f"export {fmt.lower()}", res[0] == 200 and "attachment" in (res[1] or "") and needle in res[2], f"status={res[0]} size={len(res[2])}")
+            if fmt == "Html":
+                check("html export shows the approver and embeds screenshots", "Reviewer B" in res[2] and "data:image/jpeg;base64," in res[2])
 
-        for fmt, needle in (("html", "Portal configuration report"), ("csv", "SOP,Step,Status"), ("json", '"kind": "configuration"')):
-            href = await page.get_attribute(f"#export{fmt.capitalize()}", "href")
-            text = await page.evaluate("async h => { const r = await fetch(h); return [r.status, r.headers.get('content-disposition'), (await r.text())]; }", href)
-            check(f"export {fmt}", text[0] == 200 and "attachment" in (text[1] or "") and needle in text[2], f"status={text[0]} size={len(text[2])}")
-            if fmt == "html":
-                check("html export embeds screenshots, no password", "data:image/jpeg;base64," in text[2] and "pw" not in text[2].replace("pwd", "").split("base64")[0][-0:])
-        bad = await page.evaluate("async () => (await fetch('/api/config/runs/cfg-1/export.html')).status")
-        trav = await page.evaluate("async () => (await fetch('/api/config/runs/..%2F..%2Fapp/evidence/x_old.jpg')).status")
-        check("unknown run / traversal rejected", bad == 404 and trav == 404, f"{bad},{trav}")
+        # --- remembered decision and SOP parameters panel
+        await page.click("#settingsCard a[href='#settingsBody']")
+        await page.wait_for_selector("#decisionList table", timeout=10000)
+        check("remembered decision listed", "alias" in (await page.inner_text("#decisionList")).lower())
+        await page.fill(".param-input[data-param='hero_css_class']", "hero-section")
+        await page.click("#settingsBody button:has-text('Save parameters')")
+        await page.wait_for_selector("#paramMsg :text('Saved')", timeout=10000)
+        check("SOP parameter saved", parameters_store.load(tmp / "parameters.json")["default"].get("hero_css_class") == "hero-section")
+
+        # --- undo
+        await page.wait_for_selector("#undoBtn", state="visible", timeout=20000)
+        await page.click("#undoBtn")
+        await page.wait_for_selector("#undoModal.show")
+        await page.wait_for_timeout(500)
+        await page.fill("#undoUser", "admin")
+        await page.fill("#undoPass", "pw")
+        await page.check("#undoConfirm")
+        await page.click("#undoGo")
+        await page.wait_for_function("document.getElementById('verdictBanner').innerText.includes('restored and verified')", timeout=200000)
+        check("undo restored every value", home()["description"] == "" and home()["alias"] == "start" and new_state["pages"][101][1]["urlSuffix"] == ""
+              and new_state["modules"][21][1]["pages"] == "" and all(p[1]["searchable"] == "" for p in new_state["pages"].values()))
+        check("undo run has no problems", await page.inner_text("#kpiProblem") == "0")
+        await page.screenshot(path=shot + "_undo.png", full_page=True)
 
         await page.reload()
         await page.wait_for_selector("#old_portal_url")

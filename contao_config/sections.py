@@ -226,6 +226,8 @@ def diff_forms(old: Dict[str, Any], new: Dict[str, Any], ctx: Dict[str, Any]) ->
             else:
                 out["unsafe"].append({"name": name, "label": n.get("label") or name, "old": shown(old_only[cands[0]]), "new": shown(n), "reason": reason})
             continue
+        if norm_value(n.get("value")):
+            continue   # already has a value (set by an operator or by the new Contao's default): nothing to ask
         out["new_fields"].append({"name": name, "label": n.get("label") or name, "type": n["type"], "legend": n.get("legend", ""),
                                   "options": n.get("options", []), "current": shown(n), "before": norm_value(n.get("value"))})
     out["old_only"] = [{"name": k, "label": v.get("label") or k} for k, v in old_only.items() if k not in renamed_from]

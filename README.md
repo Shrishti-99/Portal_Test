@@ -69,14 +69,30 @@ Open **/config** (button in the dashboard header). Same form as parity testing: 
 
 | Mode | What it does |
 |---|---|
-| Apply automatically (default) | Applies every unambiguous change; each is saved, re-read and verified, restored if the value does not match, and the run stops at the first failure. |
+| Plan only (default) | Reads and compares, shows what would change, saves nothing. Produces a fingerprinted plan for review. |
+| Apply automatically | Applies every unambiguous change of the **approved plan**; each is saved, re-read and verified, restored if the value does not match, and the run stops at the first failure. |
 | Ask before each change | Same, but waits for *Approve / Skip* per change in the page (or *Approve all remaining*). |
-| Plan only | Reads and compares, shows what would change, saves nothing. |
 
-What is **applied** (only when the record is found unambiguously): root page URL suffix `.html` (SOP 4.1); the page lists and order of the Header social icons, Header utility icons and Footer columns 1-4 modules, copied from the old portal (old page ids are mapped to new ids by page title, SOP 5, 8); the homepage article's display section `header` -> `hero_section` when exactly one article is still in `header` (SOP 6.1).
+### Controlled workflow (recommended order)
+1. **Plan only** - review the result and the exported report.
+2. **Second-person approval** - in the plan results a *different person* than the operator enters their name and approves; the plan (every change and question, with a fingerprint) is then locked. Plans older than 72 hours, made for other portals or sections, or edited afterwards cannot be used.
+3. **Apply** - tick the environment and backup confirmations, select the approved plan and run. The apply does **exactly** what the plan contains: a change whose record or source changed since approval is not applied and is listed as "not in the approved plan". (You can untick *Require an approved plan*; the report then says no plan was required.)
+4. **Automatic safeguards during the apply** - a full-form backup of each record is saved before it is written (downloadable *Backup* button), every change is verified by read-back, and an optional read-only **verification pass** re-compares afterwards (every applied change must now compare identical) followed by a **public-side check** (old vs new home page: social links, footer links, sampled internal links load, `.html` suffix, no `.html.html`).
+5. **Undo** - the *Undo this run* button restores every field from the run's changelog, but only on records nobody edited since (those are left alone and reported). Each restore is verified by read-back; nothing is deleted; a run can be undone once.
+
+### Account rights
+Use a **dedicated Contao account** for the agent. The agent checks the signed-in account's backend navigation: if it sees administrator modules (users, groups, settings, maintenance, system log, template editor...) the report flags it and **applying is blocked** unless you tick *Allow a privileged account* (plan-only runs only warn). Suggested Contao user group for the agent account: modules *Site structure*, *Articles*, *Themes* (frontend modules, page layouts) and, if used, *News*; no *Users*, *Groups*, *System settings*, *Maintenance*, *Log*; page/article permissions to edit but not delete; only the fields you want the agent to touch under *Allowed excluded fields*. Check the exact permission names with your Contao administrator, as they differ between Contao versions.
+
+### SOP parameters (open questions) and remembered decisions
+- **SOP parameters** (`config/sop_parameters.json`, edit in the page under *SOP parameters*): hero CSS class, approved social pages per market (in order), translation package, role-sync script and approver. Each is an *open question* with the owner to ask until confirmed; unresolved ones are listed in every report ("Open questions" item). A confirmed value appears in the matching manual step, and **approved social pages replace copying the old module** (so the social icons follow the approved inventory, not legacy).
+- **Remembered decisions** (`config/decisions.json`): when you answer an approval or new-field question you can remember the answer for this market or all markets; later runs reuse it without asking (visible in the report as "stored decision by ..."). A remembered value that no longer fits the form is ignored and the question is asked again. Manage them in the same panel, or switch off with *Reuse remembered decisions*.
+
+Both files are committed with the repository so decisions are versioned alongside the SOP.
+
+What is **applied** (only when the record is found unambiguously): root page URL suffix `.html` (SOP 4.1); the page lists and order of the Header social icons, Header utility icons and Footer columns 1-4 modules, copied from the old portal (old page ids are mapped to new ids by page title, SOP 5, 8) or taken from the approved social pages; the homepage article's display section `header` -> `hero_section` when exactly one article is still in `header` (SOP 6.1); plus the field-by-field changes below.
 What is only **compared and reported** (needs a human): missing pages, modules and other records, record counts of other backend collections (urgent messages, external applications...), root language, protected and not-copyable fields, missing form sections/buttons, and every item the SOP marks as manual (hero asset/CSS class, news modules and reader, applications, urgent-message cleanup, translations, role sync). Zero or several matching candidates is always a review item, never a guess.
 
-Guardrails: the operator must tick that the new portal may be configured; roles/groups/permissions, publication and access fields can never be written; deletion is impossible; credentials are used for the run only and never stored; every change's before/after state and any rollback is appended to `config_runs/<run>/changelog.jsonl` (git-ignored) with screenshots (backend header masked).
+Guardrails: the operator must tick that the new portal may be configured and that a backup exists; roles/groups/permissions, publication and access fields can never be written; deletion is impossible; credentials are used for the run only and never stored; every change's before/after state and any rollback is appended to `config_runs/<run>/changelog.jsonl` (git-ignored) with screenshots (backend header masked) and a full-form backup in `config_runs/<run>/backup/`.
 
 ### Field-by-field comparison of every section
 For each section you tick (Pages, Frontend modules, Articles, Page layouts, News archives) the agent pairs old and new records by name (only when the name is unique on both sides), opens both edit forms and compares **every control**, plus the form sections (legends) and buttons. Each field is classified:
@@ -85,7 +101,7 @@ For each section you tick (Pages, Frontend modules, Articles, Page layouts, News
 |---|---|---|
 | Similar | exists on both forms (same name), value differs, safe to copy | **applied automatically** (old value -> new) |
 | Sensitive / renamed | alias, language, jump-to page, redirect, URL, templates; or a field that was renamed (found by its label) | **you are asked**; you see current vs proposed per record |
-| New field | exists only on the new Contao form | **you are asked for a value** (dropdown for selects); it is applied to every record that has the field |
+| New field | exists only on the new Contao form and is still empty | **you are asked for a value** (dropdown for selects); it is applied to every record that has the field. A field that already has a value is not asked again. |
 | Protected | published/start/stop, access groups, users, `type`, `dns`, ids, timestamps | never copied; listed |
 | Not copyable | unmapped page reference, option missing in the new form, multi-value or file pickers, read-only | never copied; listed with the reason |
 
@@ -100,7 +116,7 @@ Select values are compared by their visible label (option ids differ between ins
 - **Isolation:** one unreadable area becomes a BLOCKED item and never aborts the others; Contao versions of both backends are read and shown.
 - **Evidence and audit:** before/after screenshots, `changelog.jsonl` with immutable before-state, HTML/CSV/JSON export.
 
-Status: logic is covered by unit tests (`tests/test_sections.py`, `tests/test_config_sections_sync.py`, `tests/test_config_sync.py`, `tests/test_contao_config.py`, in-memory backend). `tools/e2e_mock_contao.py [PLAN|APPLY_AUTO] [expire]` and `tools/e2e_ui_mock.py` drive the real driver, Chromium and the page against **mock** Contao backends over HTTPS (run them outside restricted sandboxes). The mock follows the standard Contao conventions the driver relies on (`?do=..&act=edit&id=..`, `ctrl_<field>`, `save`, hidden page pickers, labels, fieldset legends); it has **not been run against your real Contao versions**, so do a *Plan only* run first and compare the plan with the real forms before any apply run.
+Status: logic is covered by unit and integration tests (`tests/test_sections.py`, `tests/test_config_sections_sync.py`, `tests/test_config_controls.py`, `tests/test_plan_decisions_parameters.py`, `tests/test_config_api.py`, `tests/test_config_sync.py`, `tests/test_contao_config.py`; in-memory backend, the API tests need the HTTP client so run them outside restricted sandboxes). `tools/e2e_mock_contao.py [PLAN|APPLY_AUTO] [expire]`, `tools/e2e_mock_workflow.py` (plan -> approval -> apply -> backup -> verification -> public check -> undo) and `tools/e2e_ui_mock.py` (the same workflow through the page) drive the real driver, Chromium and the page against **mock** Contao backends over HTTPS. The mock follows the standard Contao conventions the driver relies on (`?do=..&act=edit&id=..`, `ctrl_<field>`, `save`, hidden page pickers, labels, fieldset legends, a public portal); it has **not been run against your real Contao versions**, so do a *Plan only* run first and compare the plan with the real forms before any apply run.
 
 ## Security notes
 - The server binds to `127.0.0.1` only and rejects non-loopback `Host` headers.

@@ -130,10 +130,20 @@ def make_handler(state):
         def _page(self, inner):
             self._send('<html><body class="be"><div id="tmenu"><a class="username">admin</a></div><div id="main">' + inner + "</div></body></html>")
 
+        def _public(self):
+            """The visitor-facing portal: header social links follow the social module's page list, links follow the root URL suffix."""
+            root = 101 if state["new"] else 1
+            sfx = state["pages"][root][1]["urlSuffix"]
+            social_ids = [i for i in (state["modules"][21 if state["new"] else 11][1]["pages"] or "").split(",") if i]
+            social = "".join(f'<a href="https://www.{state["pages"][int(i)][0].lower()}.com/mazda">{state["pages"][int(i)][0]}</a>' for i in social_ids if int(i) in state["pages"])
+            self._send(f'<html><head><title>Portal</title></head><body><header>{social}</header><nav><a href="/home{sfx}">Home</a> '
+                       f'<a href="/contact{sfx}">Contact</a></nav><main>Welcome</main>'
+                       '<footer><a href="/privacy.html">Data Protection</a> <a href="/press.html">Press</a></footer></body></html>')
+
         def do_GET(self):
             u = urlparse(self.path)
             if not u.path.startswith("/contao"):
-                return self._send("not found", 404)
+                return self._public()
             if not self._authed():
                 return self._login()
             state["gets"] += 1
@@ -279,6 +289,10 @@ async def main(out, mode, expire):
         check("operator value applied to every page (searchable)", all(p[1]["searchable"] == "yes" for p in new_state["pages"].values()))
         check("no problems", report["tiles"]["problems"] == 0, str(report["tiles"]))
         check("after-screenshots exist", "after" in items["social-icons"]["evidence"])
+        check("verification pass: applied changes re-compare identical", items["verification"]["status"] == "ALREADY_OK", items["verification"]["message"])
+        pub = items["public-check"]
+        check("public-side check ran against both public portals and matches", pub["status"] == "ALREADY_OK", pub["message"][:160])
+        check("backup written before changes", (tmp / "runs" / "cfg-e2e" / "backup" / "pages-102.json").exists())
         if expire:
             check("session expiry recovered by re-login", new_state["expired"] == 1, f"expired={new_state['expired']}")
     log.write("RESULT " + ("ALL PASS" if all(checks) else "SOME FAILED") + "\n")

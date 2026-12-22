@@ -371,7 +371,9 @@ class ConfigRunner:
         self._set(c.id, "APPLYING")
         self._log(f"Applying step {c.sop}: {c.title}")
         before_state = {f["name"]: f["_before"] for f in edits}
-        self._changelog({"step": c.id, "sop": c.sop, "target": step["target"], "event": "before", "values": before_state,
+        self._changelog({"step": c.id, "sop": c.sop, "title": c.title, "target": step["target"], "event": "before", "values": before_state,
+                         "ref": {"do": c.target.do, "table": c.target.table, "id": c.target.id},
+                         "widgets": {f["name"]: f["_widget"] for f in edits},
                          "ticket": self.manifest.ticket, "approver": self.manifest.approver})
         try:
             await drv.open_record(c.target)
@@ -380,7 +382,9 @@ class ConfigRunner:
                      for f in edits if normalize(current[f["name"]].get("value")) != f["_before"]]
             if moved:
                 raise StaleRecordError("The record changed after the plan was made, so nothing was written: " + "; ".join(moved)[:300])
-            snap_before = await self._snapshot(drv)
+            form_before = await self._form_state(drv)
+            self._save_backup(c, step, form_before)
+            snap_before = {n: f["value"] for n, f in form_before.items()}
             await self._announce(drv, f"Step {c.sop}: filling {', '.join(f['name'] for f in edits)}")
             for f in edits:
                 await drv.set_field(f["name"], f["_desired"], f["_widget"])
@@ -390,7 +394,7 @@ class ConfigRunner:
             if errors:
                 raise ContaoError("Contao rejected the save: " + "; ".join(errors)[:300])
             await self._verify(drv, c, edits)
-            side = self._collateral(snap_before, await self._snapshot(drv), {f["name"] for f in edits})
+            side = self._collateral(snap_before, {n: f["value"] for n, f in (await self._form_state(drv)).items()}, {f["name"] for f in edits})
             await self._shot(drv, c.id, "after")
             for f in edits:
                 f["status"] = "VERIFIED"
@@ -413,15 +417,24 @@ class ConfigRunner:
             await self._rollback(drv, c, edits, before_state, str(e))
 
     @staticmethod
-    async def _snapshot(drv) -> Dict[str, str]:
-        """Values of every field of the open form (side-effect detection); {} when the driver cannot read a whole form."""
+    async def _form_state(drv) -> Dict[str, Dict[str, str]]:
+        """Type and value of every field of the open form; {} when the driver cannot read a whole form."""
         reader = getattr(drv, "read_form", None)
         if not reader:
             return {}
         try:
-            return {n: normalize(f.get("value")) for n, f in (await reader())["fields"].items()}
+            return {n: {"type": f.get("type", ""), "value": normalize(f.get("value"))} for n, f in (await reader())["fields"].items()}
         except ContaoError:
             return {}
+
+    def _save_backup(self, c: Change, step: Dict[str, Any], form: Dict[str, Dict[str, str]]):
+        """Full-form copy of the record as it was just before the first write (restore point, SOP 15.4)."""
+        folder = self.run_path / "backup"
+        folder.mkdir(parents=True, exist_ok=True)
+        data = {"step": c.id, "sop": c.sop, "title": c.title, "target": step["target"],
+                "ref": {"do": c.target.do, "table": c.target.table, "id": c.target.id},
+                "captured_at": datetime.now().isoformat(timespec="seconds"), "fields": form}
+        (folder / f"{c.id}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
     @staticmethod
     def _collateral(before: Dict[str, str], after: Dict[str, str], edited: set) -> List[str]:

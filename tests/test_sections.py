@@ -89,6 +89,13 @@ def test_fields_only_in_the_new_form_are_offered_to_the_operator():
     assert nf["type"] == "select" and nf["legend"] == "Meta" and len(nf["options"]) == 2
 
 
+def test_new_fields_that_already_have_a_value_are_not_asked_again():
+    old = form({"title": f("a")})
+    filled = form({"title": f("a"), "robots": f("index", "select", [("", "-"), ("index", "index,follow")], "Robots"), "note": f("default text", label="Note")})
+    d = diff_forms(old, filled, CTX)
+    assert not d["new_fields"] and not d["ask"]          # set by an operator earlier, or a default of the new Contao
+
+
 def test_renamed_field_is_found_by_its_label_and_needs_approval():
     old = form({"cssClass": f("hero", label="CSS class")})
     new = form({"class_names": f("", label="CSS class")})
