@@ -113,6 +113,15 @@
         .bundle-sum { cursor: pointer; }
         .issue-row td { vertical-align: top; }
         .issue-accepted { opacity: .55; }
+        .cmp-scroll { position: relative; }
+        .hot { position: absolute; cursor: zoom-in; border-radius: 3px; z-index: 5; }
+        .hot:hover { background: rgba(255, 214, 0, .28); outline: 2px dashed #f59e0b; }
+        .hot .chip { position: absolute; left: -9px; top: -11px; min-width: 20px; height: 20px; line-height: 20px; text-align: center; color: #fff; font: 700 12px/20px Arial; border-radius: 10px; padding: 0 5px; box-shadow: 0 0 0 2px #fff; }
+        .chip-old { background: #e5002b; } .chip-new { background: #1a9c3c; }
+        .lg { cursor: pointer; border-radius: 4px; padding: 1px 3px; } .lg:hover { background: #eef2ff; }
+        .dt-box { overflow: auto; max-height: 62vh; border: 1px solid #cbd5e1; background: #e2e8f0; }
+        .dt-box canvas { display: block; max-width: none; }
+        #toastBox { position: fixed; right: 16px; bottom: 16px; z-index: 3000; width: 420px; max-width: 92vw; }
     </style>
 </head>
 <body>
@@ -403,12 +412,23 @@
                             <option value="ALL">All kinds</option>
                             <option value="REGRESSION">Likely regressions</option>
                             <option value="REVIEW">To review</option>
-                            <option value="DESIGN">Design changes</option>
+                            <option value="COSMETIC">Cosmetic / layout (small)</option>
                             <option value="SITEWIDE">Site-wide only</option>
                         </select>
                         <div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="issueShowAccepted" onchange="renderIssues()"><label class="form-check-label small" for="issueShowAccepted">Show accepted</label></div>
-                        <button class="btn btn-sm btn-outline-dark ms-auto" onclick="openCompare(0)"><i class="fa-solid fa-image me-1"></i>Compare screenshots</button>
-                        <button class="btn btn-sm btn-outline-secondary" onclick="exportIssuesCsv()"><i class="fa-solid fa-file-csv me-1"></i>Export CSV</button>
+                        <button class="btn btn-sm btn-outline-success ms-auto" onclick="openAccepted()" title="Everything you marked as expected. Revoke from here."><i class="fa-solid fa-list-check me-1"></i>Expected list (<span id="acceptedBtnCount">0</span>)</button>
+                        <button class="btn btn-sm btn-outline-dark" onclick="openCompare(0)"><i class="fa-solid fa-image me-1"></i>Compare screenshots</button>
+                        <div class="btn-group">
+                            <button id="exportMenuBtn" class="btn btn-sm btn-primary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="fa-solid fa-file-export me-1"></i>Export for project manager</button>
+                            <div class="dropdown-menu dropdown-menu-end p-2" style="min-width:340px">
+                                <a class="dropdown-item rounded" href="#" onclick="exportRun('xlsx');return false;"><i class="fa-solid fa-file-excel text-success me-2"></i><b>Issue tracker (Excel)</b><div class="small text-muted">One row per issue, screenshot inside each row, status / priority dropdowns</div></a>
+                                <a class="dropdown-item rounded" href="#" onclick="exportRun('zip');return false;"><i class="fa-solid fa-file-zipper me-2"></i><b>Complete package (ZIP)</b><div class="small text-muted">Excel + CSV + web page + all screenshots</div></a>
+                                <a class="dropdown-item rounded" href="#" onclick="exportRun('html');return false;"><i class="fa-solid fa-globe me-2"></i><b>Web page</b><div class="small text-muted">Open in a browser (images embedded via files)</div></a>
+                                <a class="dropdown-item rounded" href="#" onclick="exportRun('csv');return false;"><i class="fa-solid fa-file-csv me-2"></i><b>CSV only</b><div class="small text-muted">No pictures</div></a>
+                                <hr class="my-2">
+                                <div class="form-check small px-4"><input class="form-check-input" type="checkbox" id="exportExpected"><label class="form-check-label" for="exportExpected">Include differences marked as expected</label></div>
+                            </div>
+                        </div>
                     </div>
                     <div id="issuesBody"></div>
                 </div>
@@ -563,6 +583,51 @@
     </div>
   </div>
 </div>
+
+<!-- Zoomed Old-vs-New view of ONE difference -->
+<div class="modal fade" id="detailModal" tabindex="-1" aria-hidden="true" style="z-index:1065">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header py-2 flex-wrap gap-2 align-items-start">
+        <div style="min-width:0;flex:1"><div class="fw-bold text-truncate" id="dtTitle"></div><div class="small text-muted text-truncate" id="dtSub"></div></div>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <button class="btn btn-sm btn-outline-secondary" onclick="dtStep(-1)" title="Previous difference"><i class="fa-solid fa-chevron-left"></i></button>
+          <span class="small" id="dtCount"></span>
+          <button class="btn btn-sm btn-outline-secondary" onclick="dtStep(1)" title="Next difference"><i class="fa-solid fa-chevron-right"></i></button>
+          <select id="dtZoom" class="form-select form-select-sm w-auto" onchange="renderDetail()" title="Zoom">
+            <option value="1">100%</option><option value="1.5" selected>150%</option><option value="2">200%</option><option value="3">300%</option>
+          </select>
+          <button class="btn btn-sm btn-primary" onclick="dtCopy()" title="Copies Old + New side by side as one picture"><i class="fa-solid fa-copy me-1"></i>Copy image</button>
+          <button class="btn btn-sm btn-outline-primary" onclick="dtDownload()"><i class="fa-solid fa-download me-1"></i>Download</button>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2">
+          <div class="col-lg-6"><div class="small fw-bold mb-1"><span class="badge bg-secondary">OLD</span> <span id="dtCapOld"></span></div><div class="dt-box"><canvas id="dtOld"></canvas></div></div>
+          <div class="col-lg-6"><div class="small fw-bold mb-1"><span class="badge bg-danger">NEW</span> <span id="dtCapNew"></span></div><div class="dt-box"><canvas id="dtNew"></canvas></div></div>
+        </div>
+        <div id="dtText" class="small mt-2"></div>
+        <div id="dtExpected" class="mt-2 d-flex flex-wrap gap-2 align-items-center"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Everything marked as expected -->
+<div class="modal fade" id="acceptedModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header py-2"><h6 class="modal-title"><i class="fa-solid fa-list-check me-2"></i>Marked as expected (<span id="acceptedCount">0</span>)</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <p class="small text-muted">These differences are hidden in every run and never block the readiness gate. The list is saved in <code>config/accepted_differences.json</code> and can be committed so the whole team shares it.</p>
+        <table class="table table-sm"><thead><tr><th>Scope</th><th>Difference</th><th>Date</th><th></th></tr></thead><tbody id="acceptedBody"></tbody></table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toastBox"></div>
 
 <!-- Item Details Modal with Direct Browser Launch Buttons -->
 <div class="modal fade" id="itemDetailModal" tabindex="-1" aria-labelledby="itemDetailModalLabel" aria-hidden="true">
@@ -829,17 +894,127 @@ document.getElementById('compareForm').addEventListener('submit', async function
 // ---------------------------------------------------------------- Issues (grouped findings)
 const evUrl = f => `/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(f)}`;
 const sevBadge = sv => ({CRITICAL:'bg-danger', HIGH:'bg-danger', MEDIUM:'bg-warning text-dark', LOW:'bg-info text-dark', INFO:'bg-secondary'}[sv] || 'bg-secondary');
-const classBadge = c => ({REGRESSION:'<span class="badge bg-danger">likely regression</span>', REVIEW:'<span class="badge bg-warning text-dark">review</span>', DESIGN:'<span class="badge bg-secondary">design change</span>'}[c] || '');
+const isCosmetic = c => c === 'COSMETIC' || c === 'DESIGN';
+const classBadge = c => ({REGRESSION:'<span class="badge bg-danger">likely regression</span>', REVIEW:'<span class="badge bg-warning text-dark">review</span>',
+    COSMETIC:'<span class="badge bg-secondary">cosmetic</span>', DESIGN:'<span class="badge bg-secondary">cosmetic</span>'}[c] || '');
+const pathOf = u => { try { return new URL(u).pathname || '/'; } catch (e) { return u; } };
 
 function triageData() { return (fullReportData && fullReportData.triage) || { issues: [], bundles: [], summary: {} }; }
+const issueById = id => triageData().issues.find(i => i.id === id);
 
-function recalcBundles() {
+// ---- accepted ("expected") decisions: kept on the server, mirrored here so the page updates instantly
+let acceptedMap = {};
+
+async function refreshAccepted() {
+    try { const r = await fetch('/api/accepted', { cache: 'no-store' }); acceptedMap = r.ok ? await r.json() : {}; } catch (e) { acceptedMap = {}; }
+    applyAccepted();
+    renderIssues();
+}
+
+function applyAccepted() {
     const t = triageData();
+    t.issues.forEach(g => {
+        const whole = g.key in acceptedMap;
+        g.pages.forEach(p => { p.accepted = whole || (p.accept_key in acceptedMap); });
+        (g.item_states || []).forEach(it => { it.accepted = whole || (it.key in acceptedMap); });
+        const allPages = g.pages.length > 0 && g.pages.every(p => p.accepted);
+        const allItems = (g.item_states || []).length > 0 && g.item_states.every(i => i.accepted);
+        g.accepted = !!(whole || allPages || allItems);
+        g.partially_accepted = !g.accepted && (g.pages.some(p => p.accepted) || (g.item_states || []).some(i => i.accepted));
+    });
     t.bundles.forEach(b => {
         const mine = t.issues.filter(i => i.bundle === b.label);
         b.accepted_count = mine.filter(i => i.accepted).length;
         b.all_accepted = b.accepted_count === b.issue_count;
     });
+    const active = t.issues.filter(i => !i.accepted);
+    Object.assign(t.summary, {
+        accepted_issues: t.issues.length - active.length, active_issues: active.length,
+        regressions: active.filter(i => i.class === 'REGRESSION').length, to_review: active.filter(i => i.class === 'REVIEW').length,
+        design_changes: active.filter(i => isCosmetic(i.class)).length, site_wide: active.filter(i => i.site_wide).length
+    });
+    const k = document.getElementById('kpiDeep');
+    if (k && t.summary.active_issues != null) k.innerText = t.summary.active_issues;
+}
+
+async function saveExpected(entries, label) {
+    const done = [];
+    for (const e of entries) {
+        const r = await fetch('/api/accepted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: e.key, title: e.title.slice(0, 280), note: e.note || '' }) });
+        if (r.ok) { acceptedMap[e.key] = { title: e.title, note: e.note || '' }; done.push(e.key); }
+    }
+    if (!done.length) { toast('Could not save the decision.', null, true); return; }
+    applyAccepted(); renderIssues(); refreshDetailButtons();
+    toast(`Marked as expected: ${label}`, () => revokeKeys(done));
+}
+
+async function revokeKeys(keys) {
+    for (const k of keys) {
+        try { await fetch('/api/accepted?key=' + encodeURIComponent(k), { method: 'DELETE' }); } catch (e) {}
+        delete acceptedMap[k];
+    }
+    applyAccepted(); renderIssues(); refreshDetailButtons(); renderAcceptedList();
+}
+
+function markExpected(id) {            // this exact difference, everywhere
+    const g = issueById(id); if (!g) return;
+    saveExpected([{ key: g.key, title: `${g.title} (everywhere)` }], g.title.slice(0, 70));
+}
+function markExpectedPage(id, pi) {    // this difference, on one page only
+    const g = issueById(id); const p = g && g.pages[pi]; if (!p) return;
+    saveExpected([{ key: p.accept_key, title: `${g.title} (only on ${pathOf(p.page_new)})` }], `${g.title.slice(0, 50)} \u2014 only on ${pathOf(p.page_new)}`);
+}
+function markExpectedItem(id, ii) {    // one item of a list difference (e.g. one footer link out of six)
+    const g = issueById(id); const it = g && g.item_states[ii]; if (!it) return;
+    saveExpected([{ key: it.key, title: `${g.title.split(':')[0]}: item "${it.text.slice(0, 80)}" (everywhere)` }], `item "${it.text.slice(0, 50)}"`);
+}
+function undoExpected(id) {
+    const g = issueById(id); if (!g) return;
+    const keys = [g.key, ...g.pages.map(p => p.accept_key), ...(g.item_states || []).map(i => i.key)].filter(k => k in acceptedMap);
+    revokeKeys(keys);
+}
+function acceptBundle(label) {
+    const mine = triageData().issues.filter(i => i.bundle === label && !i.accepted);
+    if (!mine.length) return;
+    if (!confirm(`Mark ALL ${mine.length} issue(s) in the group "${label}" as expected?\n\nThey will be hidden in this and every future run (you can undo from the "Expected list" button).\nTo hide just one, use the button on that single issue instead.`)) return;
+    saveExpected(mine.map(i => ({ key: i.key, title: `${i.title} (everywhere)` })), `${mine.length} issue(s) in "${label.slice(0, 40)}"`);
+}
+
+// ---- small toast with Undo
+function toast(msg, undo, isError) {
+    const box = document.getElementById('toastBox');
+    const el = document.createElement('div');
+    el.className = `alert ${isError ? 'alert-danger' : 'alert-dark'} shadow d-flex align-items-center gap-3 py-2 mb-2`;
+    el.innerHTML = `<span class="small flex-grow-1">${esc(msg)}</span>${undo ? '<button class="btn btn-sm btn-warning">Undo</button>' : ''}<button class="btn-close btn-close-white btn-sm"></button>`;
+    const kill = () => el.remove();
+    el.querySelector('.btn-close').onclick = kill;
+    if (undo) el.querySelector('.btn-warning').onclick = () => { kill(); undo(); };
+    box.appendChild(el);
+    setTimeout(kill, 9000);
+}
+
+// ---- the list of everything marked as expected
+function scopeOf(key) {
+    if (key.includes('@@')) return 'Only on ' + key.split('@@')[1];
+    if (key.includes('##')) return 'One item';
+    return 'Everywhere';
+}
+async function openAccepted() {
+    try { const r = await fetch('/api/accepted', { cache: 'no-store' }); acceptedMap = r.ok ? await r.json() : acceptedMap; } catch (e) {}
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('acceptedModal')).show();
+    renderAcceptedList();
+}
+function renderAcceptedList() {
+    const keys = Object.keys(acceptedMap);
+    const body = document.getElementById('acceptedBody');
+    if (!body) return;
+    document.getElementById('acceptedCount').innerText = keys.length;
+    body.innerHTML = keys.length ? keys.map((k, i) => `<tr>
+        <td><span class="badge bg-light text-dark border">${esc(scopeOf(k))}</span></td>
+        <td class="small">${esc((acceptedMap[k] || {}).title || k)}<div class="text-muted">${esc((acceptedMap[k] || {}).note || '')}</div></td>
+        <td class="small text-muted">${esc(((acceptedMap[k] || {}).accepted_at || '').slice(0, 10))}</td>
+        <td><button class="btn btn-sm btn-outline-danger" onclick="revokeKeys([Object.keys(acceptedMap)[${i}]])">Revoke</button></td></tr>`).join('')
+        : '<tr><td colspan="4" class="text-center text-muted py-4">Nothing is marked as expected yet.</td></tr>';
 }
 
 function renderIssues() {
@@ -850,99 +1025,280 @@ function renderIssues() {
     const head = (sm.headline || []).map(h => '<li>' + esc(h) + '</li>').join('');
     document.getElementById('triageHeadline').innerHTML =
         `<strong>${raw} raw findings &rarr; ${sm.distinct_issues || 0} distinct issues &rarr; ${(t.bundles || []).length} groups.</strong>
-         ${sm.regressions || 0} likely regression(s), ${sm.to_review || 0} to review, ${sm.design_changes || 0} design change(s), ${sm.site_wide || 0} site-wide
-         ${sm.accepted_issues ? `, <span class="text-success">${sm.accepted_issues} accepted as expected</span>` : ''}.
+         <span class="badge bg-danger">${sm.regressions || 0} likely regression</span>
+         <span class="badge bg-warning text-dark">${sm.to_review || 0} to review</span>
+         <span class="badge bg-secondary">${sm.design_changes || 0} cosmetic / layout</span>
+         ${sm.site_wide ? `<span class="badge bg-light text-dark border">${sm.site_wide} site-wide</span>` : ''}
+         ${sm.accepted_issues ? `<span class="badge bg-success">${sm.accepted_issues} expected</span>` : ''}
          ${head ? '<ul class="mb-0 mt-1">' + head + '</ul>' : ''}`;
+    document.getElementById('acceptedBtnCount').innerText = Object.keys(acceptedMap).length;
 
     const term = document.getElementById('issueSearch').value.toLowerCase().trim();
     const cls = document.getElementById('issueClass').value;
     const showAcc = document.getElementById('issueShowAccepted').checked;
     const keep = i => (showAcc || !i.accepted) &&
-        (cls === 'ALL' || (cls === 'SITEWIDE' ? i.site_wide : i.class === cls)) &&
+        (cls === 'ALL' || (cls === 'SITEWIDE' ? i.site_wide : (cls === 'COSMETIC' ? isCosmetic(i.class) : i.class === cls))) &&
         (!term || (i.title + ' ' + i.bundle + ' ' + i.old_value + ' ' + i.new_value + ' ' + i.items.join(' ')).toLowerCase().includes(term));
 
-    const out = [];
+    const btn = (cls2, onclick, html, title) => `<button class="btn btn-sm ${cls2}" onclick="${onclick}" ${title ? `title="${esc(title)}"` : ''}>${html}</button>`;
+    const sections = { REGRESSION: [], REVIEW: [], COSMETIC: [] };
+    let shown = 0;
     (t.bundles || []).forEach(b => {
         const issues = t.issues.filter(i => i.bundle === b.label && keep(i));
         if (!issues.length) return;
         const rows = issues.map(i => {
-            const pages = i.pages.map((p, idx) => `<li><a href="${esc(p.page_new)}" target="_blank" rel="noopener">${esc(p.page_new.replace(/^https?:\/\/[^/]+/, '') || '/')}</a>
-                ${p.evidence ? `<a href="#" class="ms-2 small" onclick="openCompareFor('${esc(p.page_new).replace(/'/g, '&#39;')}');return false;">screenshots</a>` : ''}</li>`).join('');
-            const items = (i.items || []).length ? `<details class="small"><summary>${i.items.length} item(s)</summary><ul class="mb-0">${i.items.map(x => '<li>' + esc(x) + '</li>').join('')}</ul></details>` : '';
+            const hasEv = i.pages.some(p => p.evidence);
+            const pages = i.pages.map((p, pi) => `<li class="${p.accepted ? 'text-decoration-line-through text-muted' : ''}">
+                <a href="${esc(p.page_new)}" target="_blank" rel="noopener">${esc(pathOf(p.page_new))}</a>
+                ${p.evidence ? `<a href="#" class="ms-2" onclick="openIssue('${i.id}', ${pi});return false;">view image</a>` : ''}
+                ${p.accepted ? '<span class="badge bg-success ms-1">expected</span>' : (i.page_count > 1 ? `<a href="#" class="ms-2 text-success" onclick="markExpectedPage('${i.id}', ${pi});return false;">expected only here</a>` : '')}</li>`).join('');
+            const items = (i.item_states || []).length
+                ? `<details class="small"><summary>${i.item_states.length} item(s)${i.item_states.some(x => x.accepted) ? ` &middot; ${i.item_states.filter(x => x.accepted).length} expected` : ''}</summary>
+                    <ul class="mb-0">${i.item_states.map((x, ii) => `<li class="${x.accepted ? 'text-decoration-line-through text-muted' : ''}">${esc(x.text)}
+                        ${x.accepted ? '' : `<a href="#" class="ms-2 text-success" onclick="markExpectedItem('${i.id}', ${ii});return false;" title="Hide only this item, everywhere">expected</a>`}</li>`).join('')}</ul></details>`
+                : ((i.items || []).length ? `<details class="small"><summary>${i.items.length} item(s)</summary><ul class="mb-0">${i.items.map(x => '<li>' + esc(x) + '</li>').join('')}</ul></details>` : '');
             return `<tr class="issue-row ${i.accepted ? 'issue-accepted' : ''}">
                 <td class="font-monospace small">${esc(i.id)}</td>
                 <td><span class="badge ${sevBadge(i.severity)}">${esc(i.severity)}</span><div class="mt-1">${classBadge(i.class)}</div></td>
-                <td><div class="fw-semibold">${esc(i.title)}</div><div class="small text-muted">${esc(i.explanation)}</div>${items}
+                <td><div class="fw-semibold">${esc(i.title)}${i.partially_accepted ? ' <span class="badge bg-success">partly expected</span>' : ''}</div>
+                    <div class="small text-muted">${esc(i.explanation)}</div>${items}
                     <details class="small mt-1"><summary>${i.page_count} page(s)${i.site_wide ? ' &middot; <strong>site-wide</strong>' : ''} &middot; ${i.finding_count} raw finding(s)</summary><ul class="mb-0">${pages}</ul></details></td>
                 <td class="small">${esc(i.old_value)}</td><td class="small text-danger">${esc(i.new_value)}</td>
                 <td class="small text-nowrap">
-                    ${i.pages.some(p => p.evidence) ? `<button class="btn btn-sm btn-outline-dark mb-1" onclick="openCompareFor('${esc(i.pages[0].page_new).replace(/'/g, '&#39;')}')"><i class="fa-solid fa-image"></i> View</button><br>` : ''}
+                    ${hasEv ? btn('btn-outline-dark mb-1', `openIssue('${i.id}')`, '<i class="fa-solid fa-image"></i> View image', 'Open only this difference, zoomed, Old vs New') + '<br>' : ''}
                     ${i.accepted
-                        ? `<button class="btn btn-sm btn-outline-secondary" onclick="setAccepted('${esc(i.key).replace(/'/g, '&#39;')}', false)">Undo expected</button>`
-                        : `<button class="btn btn-sm btn-outline-success" onclick="setAccepted('${esc(i.key).replace(/'/g, '&#39;')}', true)" title="Hide this in all future runs">Mark expected</button>`}
+                        ? btn('btn-outline-secondary', `undoExpected('${i.id}')`, 'Undo expected')
+                        : btn('btn-outline-success', `markExpected('${i.id}')`, '<i class="fa-solid fa-check"></i> Expected', i.page_count > 1 ? `Hide this exact difference on all ${i.page_count} pages. Use "expected only here" in the page list to hide it on one page.` : 'Hide this difference in all future runs')}
                 </td></tr>`;
         }).join('');
-        const openAttr = (b.class === 'REGRESSION' && !b.all_accepted && out.length < 3) ? 'open' : '';
-        out.push(`<details class="mb-2 border rounded" ${openAttr}>
+        const live = issues.filter(i => !i.accepted).length;
+        const groupKey = b.class === 'REGRESSION' ? 'REGRESSION' : (isCosmetic(b.class) ? 'COSMETIC' : 'REVIEW');
+        shown += issues.length;
+        sections[groupKey].push(`<details class="mb-2 border rounded" ${(groupKey === 'REGRESSION' && !b.all_accepted && sections.REGRESSION.length < 3) ? 'open' : ''}>
             <summary class="bundle-sum p-2 bg-light d-flex flex-wrap align-items-center gap-2">
                 <span class="badge ${sevBadge(b.severity)}">${esc(b.severity)}</span>
                 <strong>${esc(b.label)}</strong>
                 <span class="text-muted small">${issues.length} issue(s) &middot; ${b.finding_count} raw finding(s) &middot; ${b.site_wide ? 'site-wide' : b.page_count + ' page(s)'}</span>
-                ${classBadge(b.class)}
                 <span class="small text-muted text-truncate" style="max-width:420px">${esc(b.examples.join(', '))}</span>
-                <button class="btn btn-sm btn-outline-success ms-auto" onclick="event.preventDefault();event.stopPropagation();acceptBundle('${esc(b.label).replace(/'/g, '&#39;')}')">Mark all expected</button>
+                ${live ? `<button class="btn btn-sm btn-outline-secondary ms-auto" onclick="event.preventDefault();event.stopPropagation();acceptBundle('${esc(b.label).replace(/'/g, '&#39;')}')" title="Hides every issue in this group. To hide a single one, use the button on that issue.">Mark all ${live} in group expected</button>` : ''}
             </summary>
             <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>ID</th><th>Severity</th><th>Issue</th><th>Old</th><th>New</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
         </details>`);
     });
+    const heading = (txt, n, color) => `<h6 class="mt-3 mb-2"><span class="badge ${color} me-2">${n}</span>${txt}</h6>`;
+    const out = [];
+    if (sections.REGRESSION.length) out.push(heading('Likely regressions &mdash; fix these first', sections.REGRESSION.length + ' group(s)', 'bg-danger') + sections.REGRESSION.join(''));
+    if (sections.REVIEW.length) out.push(heading('To review &mdash; may be fine, please check', sections.REVIEW.length + ' group(s)', 'bg-warning text-dark') + sections.REVIEW.join(''));
+    if (sections.COSMETIC.length) out.push(`<details class="mt-3" ${cls === 'COSMETIC' ? 'open' : ''}><summary class="fw-bold mb-2" style="cursor:pointer"><span class="badge bg-secondary me-2">${sections.COSMETIC.length} group(s)</span>Cosmetic &amp; layout differences &mdash; small things (alignment, hover colours, wording). Mark them expected in one click.</summary>${sections.COSMETIC.join('')}</details>`);
     box.innerHTML = out.length ? out.join('') : '<div class="alert alert-success mb-0">No issues for the current filter.</div>';
 }
 
-async function setAccepted(key, accept) {
-    const t = triageData();
-    const issue = t.issues.find(i => i.key === key);
-    if (!issue) return;
-    let note = '';
-    if (accept) { note = prompt('Why is this expected? (optional note, shared with the team)', 'Expected change in the new design') ; if (note === null) return; }
-    const res = accept
-        ? await fetch('/api/accepted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, title: issue.title, note }) })
-        : await fetch('/api/accepted?key=' + encodeURIComponent(key), { method: 'DELETE' });
-    if (!res.ok) { alert('Could not save the decision.'); return; }
-    issue.accepted = accept;
-    t.summary.accepted_issues = t.issues.filter(i => i.accepted).length;
-    recalcBundles();
-    renderIssues();
-}
-
-async function acceptBundle(label) {
-    const t = triageData();
-    const mine = t.issues.filter(i => i.bundle === label && !i.accepted);
-    if (!mine.length) return;
-    const note = prompt(`Mark all ${mine.length} issue(s) in "${label}" as expected? Optional note:`, 'Expected change in the new design');
-    if (note === null) return;
-    for (const i of mine) {
-        const res = await fetch('/api/accepted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: i.key, title: i.title, note }) });
-        if (res.ok) i.accepted = true;
+async function exportRun(format) {
+    if (!fullReportData || !fullReportData.run_id) return;
+    const inc = document.getElementById('exportExpected').checked ? 1 : 0;
+    const dd = bootstrap.Dropdown.getInstance(document.getElementById('exportMenuBtn'));
+    if (dd) dd.hide();
+    toast(format === 'csv' ? 'Preparing the CSV...' : 'Preparing the export with screenshots - this can take a few seconds...');
+    try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(fullReportData.run_id)}/export?format=${format}&include_expected=${inc}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const blob = await res.blob();
+        const cd = res.headers.get('Content-Disposition') || '';
+        const name = (cd.match(/filename="([^"]+)"/) || [])[1] || `issue-tracker-${fullReportData.run_id}.${format}`;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast(`Downloaded ${name} (${(blob.size / 1048576).toFixed(1)} MB)`);
+    } catch (e) {
+        toast('Export failed: ' + e.message, null, true);
     }
-    t.summary.accepted_issues = t.issues.filter(i => i.accepted).length;
-    recalcBundles();
-    renderIssues();
 }
 
-function exportIssuesCsv() {
-    const t = triageData();
-    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = [['ID', 'Group', 'Severity', 'Kind', 'Issue', 'Pages', 'Site-wide', 'Old', 'New', 'Recommendation', 'Accepted']];
-    t.issues.forEach(i => rows.push([i.id, i.bundle, i.severity, i.class, i.title, i.pages.map(p => p.page_new).join(' | '), i.site_wide ? 'yes' : 'no', i.old_value, i.new_value, i.recommendation, i.accepted ? 'yes' : 'no']));
-    const blob = new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+// ---------------------------------------------------------------- Zoomed Old-vs-New view of ONE difference
+let detailModal = null, views = [], vi = 0, curIssueId = null;
+const imgCache = {};
+const loadImg = url => imgCache[url] || (imgCache[url] = new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; }));
+const AREA_LANDMARK = { 'Navigation Menu': 'header', 'Dropdown Menus': 'header', 'Footer Links': 'footer', 'Hover State': 'header' };
+
+function landmarkRegion(pe, side, lm) {
+    const r = (pe['landmarks_' + side] || {})[lm];
+    return r ? { x: r.x, y: r.y, w: r.w, h: Math.min(r.h, 900) } : null;
+}
+
+// build one "view" (what to crop on each side) from a marked element
+function viewFromMark(pe, side, mark, issue) {
+    const other = side === 'old' ? 'new' : 'old';
+    const twin = (pe['marks_' + other] || []).find(m => m.k === mark.k && m.found);
+    const lm = mark.lm || 'main';
+    // no counterpart element (missing / new-only): crop the same relative spot inside the same page region on the other side
+    const aligned = () => {
+        const mine = (pe['landmarks_' + side] || {})[lm], theirs = (pe['landmarks_' + other] || {})[lm];
+        if (!mine || !theirs) return landmarkRegion(pe, other, lm) || mark.ctx;
+        return { x: Math.max(0, theirs.x + (mark.ctx.x - mine.x)), y: Math.max(0, theirs.y + (mark.ctx.y - mine.y)), w: mark.ctx.w, h: mark.ctx.h };
+    };
+    const regOther = twin ? twin.ctx : aligned();
+    const v = { pe, issue, title: issue ? issue.title : mark.label, note: mark.note, label: mark.label };
+    v[side] = { region: mark.ctx, mark }; v[other] = { region: regOther, mark: twin || null };
+    return v;
+}
+// no element could be outlined (order, wording, hidden items...): show the relevant region of the page instead
+function viewFromArea(pe, issue) {
+    const lm = AREA_LANDMARK[issue.area] || 'main';
+    const top = { x: 0, y: 0, w: 1100, h: 700 };
+    return { pe, issue, title: issue.title, note: 'Nothing on the page could be outlined for this difference; showing the related part of the page.', label: issue.area,
+             old: { region: landmarkRegion(pe, 'old', lm) || top, mark: null }, new: { region: landmarkRegion(pe, 'new', lm) || top, mark: null } };
+}
+const peFor = p => (fullReportData.page_evidence || []).find(e => p.evidence && e.old === p.evidence.old);
+
+function buildIssueViews(issue, onlyPage) {
+    const out = [];
+    issue.pages.forEach((p, pi) => {
+        if (onlyPage != null && pi !== onlyPage) return;
+        const pe = peFor(p);
+        if (!pe) return;
+        const seen = new Set();
+        let any = false;
+        (p.marks || []).forEach(ref => {
+            const m = (pe['marks_' + ref.side] || []).find(x => x.k === ref.k && x.found);
+            if (!m) return;
+            const id = ref.side + ':' + m.n;
+            if (seen.has(id)) return;
+            // a paired mark (same element on both sides) is one view, not two
+            const twinKey = (ref.side === 'old' ? 'new:' : 'old:') + ((pe['marks_' + (ref.side === 'old' ? 'new' : 'old')] || []).find(x => x.k === ref.k && x.found) || {}).n;
+            if (seen.has(twinKey)) return;
+            seen.add(id); any = true;
+            out.push({ ...viewFromMark(pe, ref.side, m, issue), pageUrl: p.page_new, pageIdx: pi });
+        });
+        if (!any) out.push({ ...viewFromArea(pe, issue), pageUrl: p.page_new, pageIdx: pi });
+    });
+    return out.slice(0, 80);
+}
+
+function showViews(list, start) {
+    if (!list.length) { toast('No screenshot is available for this difference. Re-run the test to capture them.', null, true); return; }
+    views = list; vi = start || 0;
+    if (!detailModal) detailModal = new bootstrap.Modal(document.getElementById('detailModal'));
+    detailModal.show();
+    renderDetail();
+}
+function openIssue(id, pageIdx) {
+    const g = issueById(id); if (!g) return;
+    curIssueId = id;
+    showViews(buildIssueViews(g, pageIdx), 0);
+}
+function openDetailMark(peIdx, side, n) {
+    const pe = fullReportData.page_evidence[peIdx];
+    const m = (pe['marks_' + side] || []).find(x => x.n === n && x.found);
+    if (!m) return;
+    // the issue(s) this mark belongs to, so the view can offer "expected" and show the explanation
+    const issue = triageData().issues.find(i => !i.accepted && i.pages.some(p => peFor(p) === pe && (p.marks || []).some(r => r.side === side && r.k === m.k)))
+               || triageData().issues.find(i => i.pages.some(p => peFor(p) === pe && (p.marks || []).some(r => r.side === side && r.k === m.k)));
+    curIssueId = issue ? issue.id : null;
+    showViews([{ ...viewFromMark(pe, side, m, issue || null), pageUrl: pe.new_url }], 0);
+}
+function dtStep(d) { if (!views.length) return; vi = (vi + d + views.length) % views.length; renderDetail(); }
+
+async function drawRegion(canvas, url, region, zoom, mark, color) {
+    const img = await loadImg(url);
+    const sx = Math.max(0, Math.min(img.naturalWidth - 20, Math.round(region.x))), sy = Math.max(0, Math.min(img.naturalHeight - 20, Math.round(region.y)));
+    const sw = Math.max(20, Math.min(Math.round(region.w), img.naturalWidth - sx)), sh = Math.max(20, Math.min(Math.round(region.h), img.naturalHeight - sy));
+    canvas.width = Math.round(sw * zoom); canvas.height = Math.round(sh * zoom);
+    const c = canvas.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    if (mark && mark.rect) {   // clean screenshot: draw only the outline + number of the difference being shown
+        const r = mark.rect, x = (r.x - sx) * zoom, y = (r.y - sy) * zoom, w = r.w * zoom, h = r.h * zoom;
+        c.fillStyle = color + '33'; c.fillRect(x - 3, y - 3, w + 6, h + 6);
+        c.strokeStyle = color; c.lineWidth = Math.max(3, 2 * zoom); c.strokeRect(x - 3, y - 3, w + 6, h + 6);
+        const bw = 24 + String(mark.n).length * 6, bx = Math.max(2, x - 14), by = Math.max(2, y - 20);
+        c.fillStyle = '#fff'; c.beginPath(); c.roundRect(bx - 2, by - 2, bw + 4, 26, 13); c.fill();
+        c.fillStyle = color; c.beginPath(); c.roundRect(bx, by, bw, 22, 11); c.fill();
+        c.fillStyle = '#fff'; c.font = 'bold 14px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(mark.n), bx + bw / 2, by + 12);
+        c.textAlign = 'start'; c.textBaseline = 'alphabetic';
+    }
+}
+
+async function renderDetail() {
+    const v = views[vi]; if (!v) return;
+    const zoom = parseFloat(document.getElementById('dtZoom').value) || 1.5;
+    const mk = x => (x.mark ? `#${x.mark.n} ` : '');
+    document.getElementById('dtTitle').innerText = v.title;
+    document.getElementById('dtSub').innerText = `${pathOf(v.pageUrl || v.pe.new_url)}  \u00b7  ${v.note || ''}`;
+    document.getElementById('dtCount').innerText = `${vi + 1} / ${views.length}`;
+    document.getElementById('dtCapOld').innerText = v.old.mark ? `${mk(v.old)}${v.old.mark.label} \u2014 ${v.old.mark.note}` : 'same area (nothing outlined)';
+    document.getElementById('dtCapNew').innerText = v.new.mark ? `${mk(v.new)}${v.new.mark.label} \u2014 ${v.new.mark.note}` : 'same area (nothing outlined)';
+    const g = v.issue;
+    document.getElementById('dtText').innerHTML = g
+        ? `<div><strong>${esc(g.title)}</strong> &middot; ${esc(g.explanation)}</div><div class="mt-1"><span class="text-muted">Old:</span> ${esc(g.old_value)} &nbsp; <span class="text-muted">New:</span> <span class="text-danger">${esc(g.new_value)}</span></div>`
+        : '';
+    refreshDetailButtons();
+    try {
+        const co = !!v.pe.old_clean, cn = !!v.pe.new_clean;   // older runs have no clean copy: their outlines are already in the image
+        await Promise.all([drawRegion(document.getElementById('dtOld'), evUrl(co ? v.pe.old_clean : v.pe.old), v.old.region, zoom, co ? v.old.mark : null, '#e5002b'),
+                           drawRegion(document.getElementById('dtNew'), evUrl(cn ? v.pe.new_clean : v.pe.new), v.new.region, zoom, cn ? v.new.mark : null, '#1a9c3c')]);
+    } catch (e) { toast('Could not load the screenshot.', null, true); }
+}
+
+function refreshDetailButtons() {
+    const box = document.getElementById('dtExpected');
+    if (!box) return;
+    const v = views[vi], g = v && v.issue;
+    if (!g) { box.innerHTML = ''; return; }
+    const pi = v.pageIdx;
+    box.innerHTML = g.accepted
+        ? `<span class="badge bg-success">expected</span> <button class="btn btn-sm btn-outline-secondary" onclick="undoExpected('${g.id}')">Undo</button>`
+        : `<button class="btn btn-sm btn-success" onclick="markExpected('${g.id}')"><i class="fa-solid fa-check me-1"></i>Mark expected${g.page_count > 1 ? ' (all pages)' : ''}</button>
+           ${g.page_count > 1 && pi != null ? `<button class="btn btn-sm btn-outline-success" onclick="markExpectedPage('${g.id}', ${pi})">Expected only on this page</button>` : ''}`;
+}
+
+// ---- copy / download the Old-vs-New comparison as one picture (for the bug tracker)
+async function composeComparison() {
+    const v = views[vi];
+    const a = document.getElementById('dtOld'), b = document.getElementById('dtNew');
+    const pad = 16, head = 78, label = 26, gap = 18;
+    const w = a.width + b.width + pad * 2 + gap, h = head + label + Math.max(a.height, b.height) + pad * 2;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    x.fillStyle = '#0f172a'; x.font = 'bold 20px Arial'; x.fillText(clip(x, v.title, w - 2 * pad), pad, 30);
+    x.font = '14px Arial'; x.fillStyle = '#475569';
+    x.fillText(clip(x, `${v.pageUrl || v.pe.new_url}`, w - 2 * pad), pad, 52);
+    x.fillText(clip(x, `${v.note || ''}   |   run ${fullReportData.run_id}`, w - 2 * pad), pad, 70);
+    const top = head + pad;
+    x.font = 'bold 14px Arial';
+    x.fillStyle = '#6c757d'; x.fillRect(pad, top, 52, 20); x.fillStyle = '#fff'; x.fillText('OLD', pad + 10, top + 15);
+    x.fillStyle = '#c8102e'; x.fillRect(pad + a.width + gap, top, 52, 20); x.fillStyle = '#fff'; x.fillText('NEW', pad + a.width + gap + 10, top + 15);
+    x.drawImage(a, pad, top + label); x.drawImage(b, pad + a.width + gap, top + label);
+    x.strokeStyle = '#cbd5e1'; x.lineWidth = 1;
+    x.strokeRect(pad - .5, top + label - .5, a.width + 1, a.height + 1); x.strokeRect(pad + a.width + gap - .5, top + label - .5, b.width + 1, b.height + 1);
+    return c;
+}
+function clip(ctx, text, maxW) { let t = String(text || ''); while (t.length > 4 && ctx.measureText(t).width > maxW) t = t.slice(0, -4) + '\u2026'; return t; }
+const toBlob = c => new Promise(r => c.toBlob(r, 'image/png'));
+
+async function dtCopy() {
+    try {
+        const blob = await toBlob(await composeComparison());
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        toast('Image copied. Paste it into the tracker with Ctrl/Cmd + V.');
+    } catch (e) {
+        await dtDownload();
+        toast('The browser blocked clipboard access, so the image was downloaded instead.', null, true);
+    }
+}
+async function dtDownload() {
+    const blob = await toBlob(await composeComparison());
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `issues-${fullReportData.run_id || 'run'}.csv`;
+    const slug = (views[vi].title || 'difference').replace(/[^A-Za-z0-9]+/g, '-').slice(0, 50);
+    a.download = `${fullReportData.run_id}-${slug}.png`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-// ---------------------------------------------------------------- Side-by-side screenshots
+// ---------------------------------------------------------------- Full-page side-by-side screenshots
 let compareModal = null;
 
 function openCompare(idx) {
@@ -950,30 +1306,26 @@ function openCompare(idx) {
     if (!pe.length) { alert('No screenshots were captured for this run.'); return; }
     if (!compareModal) compareModal = new bootstrap.Modal(document.getElementById('compareModal'));
     const sel = document.getElementById('cmpPage');
-    sel.innerHTML = pe.map((p, i) => `<option value="${i}">${esc((p.new_url.replace(/^https?:\/\/[^/]+/, '') || '/'))} &mdash; ${p.findings} finding(s), ${p.marked_old} marked</option>`).join('');
+    sel.innerHTML = pe.map((p, i) => `<option value="${i}">${esc(pathOf(p.new_url))} &mdash; ${p.findings} finding(s), ${p.marked_old || 0} marked</option>`).join('');
     sel.value = String(Math.min(Math.max(idx || 0, 0), pe.length - 1));
     compareModal.show();
     renderCompare();
 }
-
 function openCompareFor(pageUrl) {
     const pe = (fullReportData && fullReportData.page_evidence) || [];
     const i = pe.findIndex(p => p.new_url === pageUrl);
     openCompare(i >= 0 ? i : 0);
 }
-
 function cmpStep(d) {
     const sel = document.getElementById('cmpPage');
     const n = sel.options.length;
     sel.value = String((parseInt(sel.value, 10) + d + n) % n);
     renderCompare();
 }
-
 function applyOpacity() {
     const top = document.getElementById('cmpTopImg');
     if (top) top.style.opacity = document.getElementById('cmpOpacity').value / 100;
 }
-
 let syncing = false;
 function syncScroll(src, dst) {
     src.onscroll = () => {
@@ -986,9 +1338,33 @@ function syncScroll(src, dst) {
     };
 }
 
+// clickable numbers laid over the screenshot (click one = zoomed Old-vs-New view of that element)
+function placeHotspots() {
+    const pe = fullReportData && fullReportData.page_evidence[parseInt(document.getElementById('cmpPage').value, 10)];
+    if (!pe || document.getElementById('cmpOverlay').checked) return;
+    const idx = parseInt(document.getElementById('cmpPage').value, 10);
+    [['old', 'cmpOld'], ['new', 'cmpNew']].forEach(([side, id]) => {
+        const wrap = document.getElementById(id), img = wrap.querySelector('img');
+        wrap.querySelectorAll('.hot').forEach(h => h.remove());
+        if (!img || !img.naturalWidth) return;
+        const sc = img.clientWidth / img.naturalWidth;
+        (pe['marks_' + side] || []).filter(m => m.found).forEach(m => {
+            const d = document.createElement('div');
+            d.className = 'hot hot-' + side;
+            d.title = `#${m.n} ${m.label} \u2014 ${m.note}\n(click to zoom)`;
+            d.style.cssText = `left:${m.rect.x * sc}px;top:${m.rect.y * sc}px;width:${Math.max(m.rect.w * sc, 18)}px;height:${Math.max(m.rect.h * sc, 18)}px;`;
+            d.innerHTML = `<span class="chip chip-${side}">${m.n}</span>`;
+            d.onclick = () => openDetailMark(idx, side, m.n);
+            wrap.appendChild(d);
+        });
+    });
+}
+window.addEventListener('resize', () => { if (document.getElementById('compareModal').classList.contains('show')) placeHotspots(); });
+
 function renderCompare() {
     const pe = fullReportData.page_evidence;
-    const p = pe[parseInt(document.getElementById('cmpPage').value, 10)];
+    const idx = parseInt(document.getElementById('cmpPage').value, 10);
+    const p = pe[idx];
     if (!p) return;
     const fit = document.getElementById('cmpZoom').value === 'fit';
     const overlay = document.getElementById('cmpOverlay').checked;
@@ -997,16 +1373,18 @@ function renderCompare() {
     const cls = 'cmp-scroll ' + (fit ? 'cmp-fit' : '');
     const oldEl = document.getElementById('cmpOld'), newEl = document.getElementById('cmpNew'), blend = document.getElementById('cmpBlend');
     oldEl.className = cls; newEl.className = cls; blend.className = cls;
-    oldEl.innerHTML = `<img src="${evUrl(p.old)}" alt="Old portal screenshot">`;
-    newEl.innerHTML = `<img src="${evUrl(p.new)}" alt="New portal screenshot">`;
+    oldEl.innerHTML = `<img src="${evUrl(p.old)}" alt="Old portal screenshot" onload="placeHotspots()">`;
+    newEl.innerHTML = `<img src="${evUrl(p.new)}" alt="New portal screenshot" onload="placeHotspots()">`;
     blend.innerHTML = `<img src="${evUrl(p.new)}" alt="New"><img id="cmpTopImg" src="${evUrl(p.old)}" alt="Old" style="position:absolute;left:0;top:0;opacity:.5;${fit ? 'width:100%;' : ''}">`;
     applyOpacity();
     syncScroll(oldEl, newEl); syncScroll(newEl, oldEl);
-    const legend = (marks, color, emptyText) => marks.length
-        ? marks.map(m => `<div><span class="mk" style="background:${color}">${m.n}</span><strong>${esc(m.label)}</strong> &mdash; ${esc(m.note)}${m.found ? '' : ' <span class="text-muted">(not visible on the page: hidden menu / widget)</span>'}</div>`).join('')
+    const legend = (marks, side, color, emptyText) => marks.length
+        ? marks.map(m => m.found
+            ? `<div class="lg" onclick="openDetailMark(${idx}, '${side}', ${m.n})" title="Click to zoom"><span class="mk" style="background:${color}">${m.n}</span><strong>${esc(m.label)}</strong> &mdash; ${esc(m.note)} <span class="text-primary small">zoom</span></div>`
+            : `<div class="text-muted"><span class="mk" style="background:#94a3b8">${m.n}</span>${esc(m.label)} &mdash; ${esc(m.note)} <span class="small">(not visible on the page: hidden menu / widget)</span></div>`).join('')
         : `<span class="text-muted">${emptyText}</span>`;
-    document.getElementById('cmpLegendOld').innerHTML = legend(p.marks_old || [], '#e5002b', 'No element on this page is marked (differences here are not tied to a visible element).');
-    document.getElementById('cmpLegendNew').innerHTML = legend(p.marks_new || [], '#1a9c3c', 'Nothing marked as new-only.');
+    document.getElementById('cmpLegendOld').innerHTML = legend(p.marks_old || [], 'old', '#e5002b', 'No element on this page is marked.');
+    document.getElementById('cmpLegendNew').innerHTML = legend(p.marks_new || [], 'new', '#1a9c3c', 'Nothing marked as new-only.');
     document.getElementById('cmpMenus').innerHTML = (p.menus || []).length
         ? '<div class="border rounded p-2 bg-light"><div class="small fw-bold mb-1"><i class="fa-solid fa-bars me-1"></i>Dropdown menus that differ (screenshots taken with the menu open)</div>' +
           p.menus.map(m => `<div class="row g-2 mb-2"><div class="col-12 small fw-semibold">Menu &lsquo;${esc(m.label)}&rsquo;<div class="text-danger fw-normal">${esc(m.summary || '')}</div></div>
@@ -1015,8 +1393,8 @@ function renderCompare() {
         : '';
     const issues = triageData().issues.filter(i => !i.accepted && i.pages.some(pg => pg.page_new === p.new_url));
     document.getElementById('cmpIssues').innerHTML = issues.length
-        ? `<details><summary><strong>${issues.length} issue(s) on this page</strong> <span class="text-muted">(${p.marked_old || 0} marked on the Old screenshot; the rest have no visible element, e.g. wording, language, hover or hidden items)</span></summary>` +
-          issues.map(i => `<span class="badge ${sevBadge(i.severity)} me-1 mb-1">${esc(i.title.slice(0, 90))}</span>`).join('') + '</details>'
+        ? `<details><summary><strong>${issues.length} issue(s) on this page</strong> <span class="text-muted">(click a number on a screenshot to zoom into that one difference)</span></summary>` +
+          issues.map(i => `<span class="badge ${sevBadge(i.severity)} me-1 mb-1" style="cursor:pointer" onclick="openIssue('${i.id}')">${esc(i.title.slice(0, 90))}</span>`).join('') + '</details>'
         : '<span class="text-success"><i class="fa-solid fa-check"></i> No open issues on this page.</span>';
 }
 
@@ -1203,7 +1581,7 @@ function renderReport(data) {
 
     renderDeepInit(data);
     applyItemFilter();
-    renderIssues();
+    refreshAccepted();
     switchMainTab('ISSUES');
 }
 
@@ -1349,6 +1727,12 @@ function openDetailModal(itemId) {
 
     detailModalInstance.show();
 }
+// the zoom view opens on top of the screenshot viewer: keep its backdrop above, and keep the viewer scrollable after it closes
+document.addEventListener('DOMContentLoaded', () => {
+    const dm = document.getElementById('detailModal');
+    dm.addEventListener('shown.bs.modal', () => { const b = document.querySelectorAll('.modal-backdrop'); if (b.length) b[b.length - 1].style.zIndex = 1060; });
+    dm.addEventListener('hidden.bs.modal', () => { if (document.getElementById('compareModal').classList.contains('show')) document.body.classList.add('modal-open'); });
+});
 </script>
 
 </body>

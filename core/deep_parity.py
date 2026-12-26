@@ -10,6 +10,7 @@ Every finding carries old/new values as evidence. Nothing is reported as PASS wi
 """
 
 import difflib
+import hashlib
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -36,6 +37,12 @@ EXTRACT_JS = r'''() => {
     cog:'settings', gear:'settings', settings:'settings', info:'info', undo:'back', back:'back'
   };
   const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+  // where an element sits (survives a page reload) + a short text fingerprint to verify it is still the same element
+  const cssPath = e => { const parts = []; let n = e;
+    while (n && n.nodeType === 1 && n !== document.documentElement) { let i = 1, sib = n; while ((sib = sib.previousElementSibling)) i++; parts.unshift(n.tagName.toLowerCase() + ':nth-child(' + i + ')'); n = n.parentElement; }
+    return 'html > ' + parts.join(' > '); };
+  const txtKey = e => ((e.innerText || e.textContent || e.value || '') + '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 30);
+  const where = e => ({ p: cssPath(e), t: txtKey(e) });
   const visible = e => {
     if (!e || !e.getClientRects || !e.getClientRects().length) return false;
     const cs = getComputedStyle(e);
@@ -73,6 +80,7 @@ EXTRACT_JS = r'''() => {
     const tag = e.tagName.toLowerCase();
     const href = tag === 'a' ? (e.href || '') : '';
     controls.push({
+      ...where(e),
       kind: tag === 'a' ? 'link-button' : (e.getAttribute('role') || tag),
       href,
       label: norm(labelOf(e)).slice(0, 120),
@@ -88,9 +96,11 @@ EXTRACT_JS = r'''() => {
     const tag = e.tagName.toLowerCase();
     const lab = (e.labels && e.labels[0] ? norm(e.labels[0].innerText) : '') || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('title') || '';
     fields.push({
+      ...where(e),
       kind: tag === 'input' ? (e.type || 'text') : tag,
       label: norm(lab).slice(0, 120),
       placeholder: norm(e.getAttribute('placeholder') || '').slice(0, 120),
+      name: (e.getAttribute('name') || e.id || '').slice(0, 60),
       options: tag === 'select' ? Array.from(e.options).map(o => norm(o.textContent)) : [],
       visible: visible(e)
     });
@@ -104,6 +114,7 @@ EXTRACT_JS = r'''() => {
       if (r && r.querySelector('th')) ths = Array.from(r.querySelectorAll('th'));
     }
     const headers = ths.map(h => ({
+      ...where(h),
       text: norm(h.innerText || h.textContent) || h.getAttribute('aria-label') || h.getAttribute('title') || '',
       sortable: !!(h.getAttribute('aria-sort') || h.querySelector('a,button') || /sort/i.test(h.className || '') || h.onclick),
       icon: iconOf(h)
@@ -120,18 +131,84 @@ EXTRACT_JS = r'''() => {
   const dedupe = arr => { const s = new Set(); return arr.filter(x => { const k = x.text + '|' + (x.href || ''); if (s.has(k)) return false; s.add(k); return true; }); };
   const linkText = a => norm(a.innerText || a.textContent) || a.getAttribute('aria-label') || a.getAttribute('title') || '';
   const navigation = dedupe(Array.from(document.querySelectorAll('nav a, .mod_navigation a, .navbar a, header a, .dropdown-menu a'))
-    .map(a => ({ text: linkText(a), href: a.href || '', visible: visible(a) })).filter(x => x.text));
+    .map(a => ({ ...where(a), text: linkText(a), href: a.href || '', visible: visible(a) })).filter(x => x.text));
   const footer = dedupe(Array.from(document.querySelectorAll('footer a, #footer a'))
-    .map(a => ({ text: linkText(a), href: a.href || '', visible: visible(a) })).filter(x => x.text));
+    .map(a => ({ ...where(a), text: linkText(a), href: a.href || '', visible: visible(a) })).filter(x => x.text));
   const mainEl = document.querySelector('main, #main, .main, [role=main]') || document.body;
   const content_links = dedupe(Array.from(mainEl.querySelectorAll('a[href]'))
     .filter(a => !a.closest('nav,header,footer,.navbar,.mod_navigation,#header,#footer'))
-    .map(a => ({ text: linkText(a), href: a.href || '', visible: visible(a), card: !!(a.closest(cardSel) || a.querySelector('h1,h2,h3,h4,h5,h6')) })).filter(x => x.text));
-  const headings = Array.from(mainEl.querySelectorAll('h1,h2,h3,h4')).map(h => ({ text: norm(h.innerText || h.textContent), visible: visible(h), card: isCard(h) })).filter(x => x.text);
+    .map(a => ({ ...where(a), text: linkText(a), href: a.href || '', visible: visible(a), card: !!(a.closest(cardSel) || a.querySelector('h1,h2,h3,h4,h5,h6')) })).filter(x => x.text));
+  const headings = Array.from(mainEl.querySelectorAll('h1,h2,h3,h4')).map(h => ({ ...where(h), text: norm(h.innerText || h.textContent), visible: visible(h), card: isCard(h) })).filter(x => x.text);
 
   const text = norm((document.body && document.body.innerText) || '').slice(0, 200000);
   return { controls, fields, tables, navigation, footer, content_links, headings, text };
 }'''
+
+# Components whose horizontal position (left / centre / right) is compared between the portals.
+# Found structurally (a run of numbered links = pagination; a few icon-only buttons = view switcher ...), not by class name.
+LAYOUT_JS = r"""() => {
+  document.querySelectorAll('[data-qa-lay]').forEach(e => e.removeAttribute('data-qa-lay'));
+  if (window !== window.top) return [];
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const sy = window.scrollY;
+  const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+  const vis = e => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 4 && r.height > 4 && cs.visibility !== 'hidden' && cs.display !== 'none' && cs.opacity !== '0'; };
+  const inChrome = e => !!e.closest('.dropdown-menu,.offcanvas,.modal,[role=menu],[role=dialog]');
+  const span = els => { let l = 1e9, r = -1e9, t = 1e9, b = -1e9;
+    els.forEach(e => { const q = e.getBoundingClientRect(); l = Math.min(l, q.left); r = Math.max(r, q.right); t = Math.min(t, q.top); b = Math.max(b, q.bottom); });
+    return { l, r, t, b }; };
+  const bucket = (l, r) => { const c = ((l + r) / 2) / vw; return c < 0.38 ? 'left' : (c > 0.62 ? 'right' : 'center'); };
+  const out = [], seenKind = new Set();
+  const add = (kind, label, els, root) => {
+    if (seenKind.has(kind) || !els.length) return;
+    const sp = span(els);
+    if (sp.r - sp.l > vw * 0.7) return;            // spans (almost) the full width: alignment means nothing
+    seenKind.add(kind);
+    (root || els[0]).setAttribute('data-qa-lay', kind);
+    out.push({ kind, label, align: bucket(sp.l, sp.r), x: Math.round(sp.l), top: Math.round(sp.t + sy), w: Math.round(sp.r - sp.l), count: els.length });
+  };
+
+  // pagination: a container whose visible children are mostly short numeric / arrow items, at least two real numbers
+  const pageTok = /^(\d{1,3}|\u00ab|\u00bb|\u2039|\u203a|<|>|<<|>>|\.\.\.|\u2026|prev(ious)?|next|first|last|prethodna|sljede\u0107a|zadnja|prva)$/i;
+  const pagCands = Array.from(document.querySelectorAll('ul,ol,nav,div,p,span')).filter(c => {
+    if (!vis(c) || inChrome(c)) return false;
+    const kids = Array.from(c.children).filter(vis);
+    if (kids.length < 3 || kids.length > 16) return false;
+    const texts = kids.map(k => norm(k.innerText || k.textContent || k.getAttribute('aria-label') || ''));
+    const nums = texts.filter(t => /^\d{1,3}$/.test(t)).length;
+    return nums >= 2 && texts.every(t => pageTok.test(t) || t.length <= 3) && kids.some(k => k.matches('a,button,li') || k.querySelector('a,button'));
+  });
+  if (pagCands.length) add('pagination', 'Pagination (page numbers)', Array.from(pagCands[0].children).filter(vis), pagCands[0]);
+
+  // view switcher: 2-4 sibling icon-only buttons/links (grid / list / table toggles)
+  const iconOnly = e => !norm(e.innerText || e.textContent) && (e.querySelector('i,svg,img') || /icon|fa-|bi-/.test(e.className || ''));
+  for (const c of document.querySelectorAll('div,ul,span,nav,p')) {
+    if (!vis(c) || inChrome(c) || c.closest('header,#header,.header,footer,#footer,nav.navbar')) continue;
+    const kids = Array.from(c.children).filter(vis);
+    if (kids.length >= 2 && kids.length <= 4 && kids.every(k => k.matches('a,button,label') && iconOnly(k))) { add('view-switcher', 'View switcher (grid / list buttons)', kids, c); break; }
+  }
+
+  // search / filter box in the content area
+  const box = Array.from(document.querySelectorAll('input[type=search],input[placeholder],input[name*=search i],input[name*=filter i],input[id*=filter i],input[id*=search i]'))
+    .filter(e => vis(e) && !e.closest('header,#header,.header,footer,#footer,nav,.modal,.offcanvas') && e.type !== 'hidden' && e.type !== 'password')[0];
+  if (box) add('search-box', 'Search / filter box', [box.closest('.input-group') || box], box.closest('.input-group') || box);
+
+  // breadcrumb
+  const bc = document.querySelector('nav[aria-label*=bread i],.breadcrumb,.mod_breadcrumb,[class*=breadcrumb]');
+  if (bc && vis(bc)) { const items = Array.from(bc.querySelectorAll('a,li,span')).filter(vis); if (items.length) add('breadcrumb', 'Breadcrumb', items.slice(0, 12), bc); }
+
+  // page title: measure the text itself (the h1 element usually spans the full width)
+  const h1 = Array.from(document.querySelectorAll('main h1,#main h1,.main h1,h1')).filter(e => vis(e) && !e.closest('header,#header,.header,nav,footer'))[0];
+  if (h1) { const rg = document.createRange(); rg.selectNodeContents(h1); const q = rg.getBoundingClientRect();
+    if (q.width > 4) { seenKind.add('page-title'); h1.setAttribute('data-qa-lay', 'page-title');
+      out.push({ kind: 'page-title', label: 'Page title (H1)', align: bucket(q.left, q.right), x: Math.round(q.left), top: Math.round(q.top + sy), w: Math.round(q.width), count: 1 }); } }
+  return out;
+}"""
+
+LAYOUT_NAMES = {
+    "pagination": "Pagination (page numbers)", "view-switcher": "View switcher (grid / list buttons)", "search-box": "Search / filter box",
+    "breadcrumb": "Breadcrumb", "page-title": "Page title (H1)",
+}
 
 LIST_KEYS = ("controls", "fields", "tables", "navigation", "footer", "content_links", "headings")
 
@@ -346,6 +423,7 @@ class DeepParityEngine:
         merged: Dict[str, Any] = {k: [] for k in LIST_KEYS}
         merged["frames"] = []
         merged["text"] = ""
+        merged["layout"] = []
         for frame in page.frames:
             is_main = frame == page.main_frame
             if not is_main and (not frame.url or frame.url == "about:blank"):
@@ -362,16 +440,29 @@ class DeepParityEngine:
                 for item in data.get(key, [])[:MAX_LIST]:
                     item["frame"] = source
                     merged[key].append(item)
+        try:
+            merged["layout"] = await page.main_frame.evaluate(LAYOUT_JS)
+        except Exception:
+            merged["layout"] = []
         return merged
 
     # ---------- finding helper ----------
     def _add(self, ctx: Dict[str, Any], area: str, check: str, severity: str, status: str,
-             old_value: str, new_value: str, explanation: str, fix: str, items: Optional[List[str]] = None):
+             old_value: str, new_value: str, explanation: str, fix: str, items: Optional[List[str]] = None,
+             marks: Optional[List[Dict[str, str]]] = None):
+        """`marks` = on-page elements this finding is about: [{"side": "old"|"new", "label": text, "note": why, "sel": css?}].
+        They are outlined and numbered in the screenshots and let the dashboard open exactly this finding's picture."""
+        refs = []
+        for m in marks or []:
+            k = self._register_mark(m["side"], m.get("label", ""), m.get("note", ""), m.get("sel", ""),
+                                    m.get("p", ""), m.get("frame", "page"), m.get("t", ""))
+            if k and {"side": m["side"], "k": k} not in refs:
+                refs.append({"side": m["side"], "k": k})
         (self._sink if self._sink is not None else self.findings).append({
             "page_old": ctx["old_url"], "page_new": ctx["new_url"],
             "area": area, "check": check, "severity": severity, "status": status,
             "old_value": old_value, "new_value": new_value,
-            "explanation": explanation, "recommendation": fix, "items": items or []
+            "explanation": explanation, "recommendation": fix, "items": items or [], "marks": refs
         })
 
     # ---------- comparisons ----------
@@ -381,8 +472,35 @@ class DeepParityEngine:
         key = _n(label)
         return len(key) >= 3 and key in self._blob[side]
 
-    def _highlight(self, side: str, labels: List[str], note: str = ""):
-        self._hl[side].extend({"label": l, "note": note} for l in labels if l)
+    def _register_mark(self, side: str, label: str, note: str, sel: str = "", path: str = "", frame: str = "page", txt: str = "") -> str:
+        """Identity of a marked element: its position in the page (`path`, verified by `txt`) when known; otherwise a css
+        selector, otherwise its visible text. Position-based marks work for unlabeled dropdowns, icon buttons, radios..."""
+        if path:
+            key = "e:" + hashlib.md5(f"{frame}|{path}".encode()).hexdigest()[:10]
+        elif sel:
+            key = f"sel:{sel}"
+        else:
+            key = _n(label)
+        if not key:
+            return ""
+        if not any(h["k"] == key for h in self._hl[side]) and len(self._hl[side]) < 60:
+            self._hl[side].append({"k": key, "label": label or "(element without text)", "note": note, "sel": sel, "path": path, "frame": frame, "txt": txt})
+        return key
+
+    @staticmethod
+    def _label_marks(side: str, labels: List[str], note: str) -> List[Dict[str, str]]:
+        return [{"side": side, "label": l, "note": note} for l in labels if l]
+
+    @staticmethod
+    def _el_marks(side: str, elements: List[Dict[str, Any]], note: str, limit: int = 12, name: str = "") -> List[Dict[str, str]]:
+        """Marks for concrete extracted elements (they carry their page position). Falls back to the element's text."""
+        out = []
+        for e in elements[:limit]:
+            label = name or e.get("label") or e.get("text") or e.get("placeholder") or ""
+            if not label:
+                label = {"select": "dropdown (no visible label)", "radio": "radio button", "checkbox": "checkbox"}.get(e.get("kind", ""), e.get("kind", "") or "element")
+            out.append({"side": side, "label": label, "note": note, "p": e.get("p", ""), "t": e.get("t", ""), "frame": e.get("frame", "page")})
+        return out
 
     def compare_controls(self, old: List[Dict[str, Any]], new: List[Dict[str, Any]], ctx: Dict[str, Any],
                          new_links: Optional[List[Dict[str, Any]]] = None):
@@ -414,7 +532,9 @@ class DeepParityEngine:
         missing_unseen: Dict[Tuple[str, str], set] = defaultdict(set)
         hidden: Dict[Tuple[str, str], set] = defaultdict(set)
         disabled: Dict[Tuple[str, str], set] = defaultdict(set)
+        els: Dict[Tuple[str, Tuple[str, str]], List[Dict[str, Any]]] = defaultdict(list)   # the concrete elements behind each finding
         renamed: List[str] = []
+        renamed_els: List[Tuple[Dict[str, Any], Optional[Dict[str, Any]]]] = []
         for c in old:
             ln, sem, hk = _label_key(c["label"]), _sem(c), href_key(c.get("href", ""), self.old_base)
             if not ln and not sem:
@@ -424,6 +544,7 @@ class DeepParityEngine:
                 m = take(by_href.get(hk, []))
                 if m and _label_key(m["label"]) != ln:
                     renamed.append(f"'{c['label']}' -> '{m['label']}'")
+                    renamed_els.append((c, m))
             if not m and sem:
                 m = take(by_icon.get(sem, []))
             if not m and ln:
@@ -432,6 +553,7 @@ class DeepParityEngine:
                 if best and difflib.SequenceMatcher(None, ln, _label_key(best["label"])).ratio() >= 0.8:
                     used.add(id(best))
                     renamed.append(f"'{c['label']}' -> '{best['label']}'")
+                    renamed_els.append((c, best))
                     continue
             if not m and _LOGOUT_LABEL.fullmatch(ln or "") and logout_links:
                 continue  # 'Logout' button vs a translated logout link: same function, found by its target
@@ -450,22 +572,21 @@ class DeepParityEngine:
             if not m and not c["visible"]:
                 missing_unseen[ident].add(c["region"])  # not on screen in Old either (collapsed menu, hidden widget)
             elif not m:
-                missing[ident].add(c["region"])
+                missing[ident].add(c["region"]); els["missing", ident].append(c)
             elif c["visible"] and not m["visible"]:
-                hidden[ident].add(c["region"])
+                hidden[ident].add(c["region"]); els["hidden", ident].append(c)
             elif not c["disabled"] and m["disabled"]:
-                disabled[ident].add(c["region"])
+                disabled[ident].add(c["region"]); els["disabled", ident].append(c)
 
         def describe(ident, regions):
             return f"{ident[0]} '{ident[1]}' ({', '.join(sorted(regions))})"
 
         for ident, regions in missing.items():
             desc = describe(ident, regions)
-            self._highlight("old", [ident[1]], "Missing on New portal")
             self._add(ctx, "Buttons & Controls", f"Control present in Old: {desc}", "HIGH", "MISSING",
                       "Present", "NOT FOUND",
                       f"{desc} exists on the Old page but is not present on the New page (checked by label, link target and icon).",
-                      "Add the missing control to the New page.")
+                      "Add the missing control to the New page.", marks=self._el_marks("old", els["missing", ident], "Missing on New portal", name=ident[1]))
         if missing_unseen:
             names = [f"{k[0]} '{k[1]}'" for k in missing_unseen]
             self._add(ctx, "Buttons & Controls", f"Hidden element(s) of Old not found on New: {_short(names, 4)}", "LOW", "HIDDEN_MISSING",
@@ -475,26 +596,51 @@ class DeepParityEngine:
                       "Check the collapsed menus / hidden widgets manually.", names)
         for ident, regions in hidden.items():
             desc = describe(ident, regions)
-            self._highlight("old", [ident[1]], "Visible on Old, hidden on New")
             self._add(ctx, "Buttons & Controls", f"Control hidden: {desc}", "MEDIUM", "HIDDEN",
                       "Visible", "Present but not visible", f"{desc} is visible on Old but hidden on New.",
-                      "Make the control visible.")
+                      "Make the control visible.", marks=self._el_marks("old", els["hidden", ident], "Visible on Old, hidden on New", name=ident[1]))
         for ident, regions in disabled.items():
             desc = describe(ident, regions)
-            self._highlight("old", [ident[1]], "Enabled on Old, disabled on New")
             self._add(ctx, "Buttons & Controls", f"Control disabled: {desc}", "MEDIUM", "DIFFERENT",
-                      "Enabled", "Disabled", f"{desc} is enabled on Old but disabled on New.", "Enable the control.")
+                      "Enabled", "Disabled", f"{desc} is enabled on Old but disabled on New.", "Enable the control.",
+                      marks=self._el_marks("old", els["disabled", ident], "Enabled on Old, disabled on New", name=ident[1]))
         if renamed:
             self._add(ctx, "Buttons & Controls", "Control labels changed", "LOW", "RENAMED",
                       _short([r.split(" -> ")[0] for r in renamed]), _short([r.split(" -> ")[1] for r in renamed]),
                       "Some controls exist on both portals (same target/icon) with different wording, e.g. translated or rebranded.",
-                      "Confirm wording change is intended.", renamed)
+                      "Confirm wording change is intended.", renamed,
+                      marks=self._el_marks("old", [o for o, _ in renamed_els], "Wording differs on New portal", limit=6)
+                            + self._el_marks("new", [n for _, n in renamed_els if n], "Wording differs from Old portal", limit=6))
         added = [f"{c['kind']} '{c['label'] or c['icon']}'" for c in new if id(c) not in used and (_n(c["label"]) or _sem(c))]
         if added:
-            self._highlight("new", [c["label"] for c in new if id(c) not in used and c["label"]][:20], "Only on New portal")
             self._add(ctx, "Buttons & Controls", "New controls added in New Portal", "INFO", "ADDED",
                       "-", _short(added), f"{len(added)} control(s) exist only on the New page (allowed enhancement).",
-                      "No action.", added)
+                      "No action.", added,
+                      marks=self._el_marks("new", [c for c in new if id(c) not in used and (_n(c["label"]) or _sem(c))], "Only on New portal", limit=20))
+
+    def compare_layout(self, old: List[Dict[str, Any]], new: List[Dict[str, Any]], ctx: Dict[str, Any]):
+        """Same component, different horizontal position (e.g. pagination right-aligned on Old, left-aligned on New)."""
+        new_by = {x["kind"]: x for x in new}
+        for o in old:
+            n = new_by.get(o["kind"])
+            name = LAYOUT_NAMES.get(o["kind"], o["label"])
+            sel = f'[data-qa-lay="{o["kind"]}"]'
+            if n is None:
+                if o["kind"] in ("pagination", "search-box", "view-switcher"):
+                    self._add(ctx, "Layout / Position", f"{name} present on Old but not found on New", "MEDIUM", "MISSING",
+                              f"{name} ({o['align']})", "NOT FOUND",
+                              f"{name} is shown on the Old page but no equivalent component was found on the New page. "
+                              "If the New page simply has less data this can be fine; otherwise it is a missing control.",
+                              "Check whether the component is expected on this page.",
+                              marks=[{"side": "old", "label": name, "note": "Not found on New portal", "sel": sel}])
+                continue
+            if o["align"] != n["align"]:
+                self._add(ctx, "Layout / Position", f"{name}: {o['align']}-aligned on Old, {n['align']}-aligned on New", "LOW", "LAYOUT",
+                          f"{o['align']} (starts {o['x']}px from the left edge)", f"{n['align']} (starts {n['x']}px from the left edge)",
+                          f"The {name.lower()} sits on the {o['align']} on the Old portal but on the {n['align']} on the New portal.",
+                          "Align the component the same way as the Old portal, or mark the difference as expected.",
+                          marks=[{"side": "old", "label": name, "note": f"{o['align']}-aligned on Old", "sel": sel},
+                                 {"side": "new", "label": name, "note": f"{n['align']}-aligned on New", "sel": sel}])
 
     def compare_fields(self, old: List[Dict[str, Any]], new: List[Dict[str, Any]], ctx: Dict[str, Any]):
         new_by = defaultdict(list)
@@ -524,9 +670,15 @@ class DeepParityEngine:
                 if best and best_score >= 0.5:
                     cands = [best]  # same dropdown, different label
             if not cands:
-                self._add(ctx, "Form Fields", f"Field missing: {f['kind']} '{f['label']}'", "HIGH", "MISSING",
-                          f"{f['kind']} '{f['label']}'", "NOT FOUND", "Input field exists on Old but not on New.",
-                          "Add the missing field.")
+                opts = ", ".join(o for o in f["options"][:3] if o)
+                fname = (f["label"] or f.get("placeholder", "") or (f"dropdown with options: {opts}" if f["kind"] == "select" and opts else "")
+                         or (f"{f['kind']} named '{f['name']}'" if f.get("name") else f"{f['kind']} (no visible label)"))
+                shown = f["label"] or (f"options: {opts}" if f["kind"] == "select" and opts else (f"name: {f['name']}" if f.get("name") else ""))
+                title_name = f"'{shown}'" if shown else "(no visible label)"
+                self._add(ctx, "Form Fields", f"Field missing: {f['kind']} {title_name}", "HIGH", "MISSING",
+                          f"{f['kind']} {title_name}", "NOT FOUND", "Input field exists on Old but not on New.",
+                          "Add the missing field.",
+                          marks=self._el_marks("old", [f], "Field missing on New portal", name=fname))
                 continue
             m = cands[0]
             used.add(id(m))
@@ -538,17 +690,43 @@ class DeepParityEngine:
                               _short(f["options"]), _short(m["options"]),
                               (f"Missing options: {_short(res['missing'])}. " if res["missing"] else "") +
                               (f"Order differs: {_short(res['order_diffs'], 5)}" if res["order_diffs"] else ""),
-                              "Restore options and ordering to match Old.")
+                              "Restore options and ordering to match Old.",
+                              marks=self._el_marks("old", [f], "Dropdown options differ on New portal", name=f["label"] or "dropdown")
+                                    + self._el_marks("new", [m], "Dropdown options differ from Old portal", name=f["label"] or "dropdown"))
+
+    @staticmethod
+    def _order_marks(order_diffs: List[str], marks_for) -> List[Dict[str, str]]:
+        """Outline the first few items that sit in a different position on each portal."""
+        old_l, new_l = [], []
+        for d in order_diffs[:6]:
+            m = re.search(r"old '(.*)' / new '(.*)'", d)
+            if m:
+                old_l.append(m.group(1)); new_l.append(m.group(2))
+        return marks_for("old", old_l, "Item is in a different position on New", 6) + marks_for("new", new_l, "Item is in a different position than on Old", 6)
 
     def compare_list_area(self, area: str, old: List[Dict[str, Any]], new: List[Dict[str, Any]], ctx: Dict[str, Any],
                           severity: str = "HIGH", mask_digits: bool = False, scope: str = "", text_fallback: bool = True):
         title = f"{area} '{scope}'" if scope else area
         new, renames = align_by_href(old, new, self.old_base, self.new_base)
+        old_by, new_by = defaultdict(list), defaultdict(list)
+        for x in old:
+            old_by[_label_key(x["text"])].append(x)
+        for x in new:
+            new_by[_label_key(x["text"])].append(x)
+
+        def marks_for(side: str, labels: List[str], note: str, limit: int = 12) -> List[Dict[str, str]]:
+            by = old_by if side == "old" else new_by
+            found = [by[_label_key(l)][0] for l in labels if by.get(_label_key(l))]
+            rest = [l for l in labels if not by.get(_label_key(l))]
+            return self._el_marks(side, found, note, limit=limit) + self._label_marks(side, rest[:3], note)
+
         if renames:
+            rn = [o for o, _ in renames]   # aligned items carry the Old wording, so both sides are found under it
             self._add(ctx, area, f"{title}: {len(renames)} label(s) reworded (same link target)", "LOW", "RENAMED",
                       _short([o for o, _ in renames], 6), _short([n for _, n in renames], 6),
                       "Same links with different wording, e.g. translated or rebranded.", "Confirm the wording change is intended.",
-                      [f"'{o}' -> '{n}'" for o, n in renames])
+                      [f"'{o}' -> '{n}'" for o, n in renames],
+                      marks=marks_for("old", rn, "Wording differs on New portal", 6) + marks_for("new", rn, "Wording differs from Old portal", 6))
         res = compare_order([x["text"] for x in old], [x["text"] for x in new], mask_digits)
         if text_fallback:
             res["missing"] = [m for m in res["missing"] if not self._present("new", m)]
@@ -561,21 +739,22 @@ class DeepParityEngine:
                       _short(unseen, 6), "NOT FOUND",
                       "Items in the Old page's markup that a user cannot see without opening a menu; not on the New page.",
                       "Open the menus on both portals to confirm.", unseen)
-        self._highlight("old", res["missing"], f"{area}: missing on New portal")
-        self._highlight("new", res["added"], f"{area}: only on New portal")
         if res["missing"]:
             self._add(ctx, area, f"{title}: {len(res['missing'])} item(s) missing", severity, "MISSING",
                       f"{len(old)} items", f"{len(new)} items", f"Missing in New: {_short(res['missing'])}",
-                      "Restore the missing items.", res["missing"])
+                      "Restore the missing items.", res["missing"],
+                      marks=marks_for("old", res["missing"], f"{area}: missing on New portal"))
         if res["order_diffs"]:
             self._add(ctx, area, f"{title}: order differs from Old ({res['moved']} item(s) out of place)", "MEDIUM", "ORDER_MISMATCH",
                       _short([d.split(" / ")[0].replace("position ", "#") for d in res["order_diffs"]], 6),
                       _short([d.split(" / ")[1] for d in res["order_diffs"]], 6),
                       f"Sequence differs. {_short(res['order_diffs'], 6)}",
-                      "Re-order items to match the Old portal.", res["order_diffs"])
+                      "Re-order items to match the Old portal.", res["order_diffs"],
+                      marks=self._order_marks(res["order_diffs"], marks_for))
         if res["added"]:
             self._add(ctx, area, f"{title}: {len(res['added'])} new item(s) in New", "INFO", "ADDED",
-                      "-", _short(res["added"]), "Items present only on New (allowed enhancement).", "No action.", res["added"])
+                      "-", _short(res["added"]), "Items present only on New (allowed enhancement).", "No action.", res["added"],
+                      marks=marks_for("new", res["added"], f"{area}: only on New portal"))
 
     def compare_tables(self, old: List[Dict[str, Any]], new: List[Dict[str, Any]], ctx: Dict[str, Any]) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
         pairs, used = [], set()
@@ -607,7 +786,8 @@ class DeepParityEngine:
         if res["missing"]:
             self._add(ctx, "Table Columns", f"Column(s) missing: {_short(res['missing'])}", "HIGH", "COLUMN_MISSING",
                       _short(o_heads), _short(n_heads), f"Old has {len(o_heads)} columns, New has {len(n_heads)}. Missing: {_short(res['missing'])}",
-                      "Add the missing column(s).", res["missing"])
+                      "Add the missing column(s).", res["missing"],
+                      marks=self._el_marks("old", [h for h in ot["headers"] if h["text"] in res["missing"]], "Column missing on New portal"))
         if res["order_diffs"]:
             self._add(ctx, "Table Columns", "Column order differs", "MEDIUM", "ORDER_MISMATCH",
                       _short(o_heads), _short(n_heads), _short(res["order_diffs"], 6), "Re-order columns to match Old.", res["order_diffs"])
@@ -671,30 +851,67 @@ class DeepParityEngine:
                 self._log(f"Suppressed non-reproducible finding ({label}): {f['check'][:90]}")
         return result
 
-    _HIGHLIGHT_JS = r"""([marks, color]) => {
+    _HIGHLIGHT_JS = r"""([marks, color, base, mainDocW]) => {
       const norm = s => (s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-      const want = new Map(marks.map(m => [norm(m.label), m.n]));
-      window.__qaHl = window.__qaHl || [];
-      const found = new Set();
-      let total = 0;
+      const txtKey = e => ((e.innerText || e.textContent || e.value || '') + '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 30);
       const sx = window.scrollX, sy = window.scrollY;
-      document.querySelectorAll('a,button,input,select,[role=button],[role=tab],h1,h2,h3,h4,th,label,li').forEach(e => {
-        const t = norm(e.innerText || e.textContent || e.value || e.getAttribute('aria-label') || e.getAttribute('title') || e.getAttribute('placeholder') || '');
-        const n = want.get(t);
-        if (!t || !n) return;
+      const inFrame = !!base;
+      const docW = inFrame ? mainDocW : Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0);
+      // page coordinates of an element (inside an iframe: the iframe's own position is added)
+      const rectOf = e => { const r = e.getBoundingClientRect(); return inFrame
+        ? { x: Math.round(r.left + base.x), y: Math.round(r.top + base.y), w: Math.round(r.width), h: Math.round(r.height) }
+        : { x: Math.round(r.left + sx), y: Math.round(r.top + sy), w: Math.round(r.width), h: Math.round(r.height) }; };
+      const landmark = e => e.closest('header,#header,.header') ? 'header' : e.closest('nav,.navbar,.mod_navigation') ? 'nav' : e.closest('footer,#footer,.footer') ? 'footer' : 'main';
+      const landmarks = {};
+      if (!inFrame) [['header', 'header,#header,.header'], ['nav', 'nav,.navbar,.mod_navigation'], ['footer', 'footer,#footer,.footer'], ['main', 'main,#main,.main,[role=main]']].forEach(([k, q]) => {
+        const e = document.querySelector(q); if (e) { const r = rectOf(e); if (r.w > 10 && r.h > 10) landmarks[k] = r; } });
+      window.__qaHl = window.__qaHl || [];
+      const byKey = new Map(marks.map(m => [m.k, m]));
+      const hits = new Map();   // mark key -> element
+      const usable = e => { const r = e.getBoundingClientRect(); if (r.width < 6 || r.height < 6) return false;
+        return !inFrame || (r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth); };
+      // 1) exact: css selector, or the element's position in the page (verified by its text so a changed page is not mis-outlined)
+      marks.forEach(m => {
+        let e = null;
+        try { if (m.sel) e = document.querySelector(m.sel); else if (m.path) e = document.querySelector(m.path); } catch (x) {}
+        if (e && m.path && m.txt && txtKey(e) !== m.txt) e = null;
+        if (e && usable(e)) hits.set(m.k, e);
+      });
+      // 2) fallback: find the element by its visible text / label
+      const textMarks = new Map(marks.filter(m => !hits.has(m.k) && !m.sel && m.label && !m.label.startsWith('(')).map(m => [norm(m.label), m.k]));
+      if (textMarks.size) {
+        const cands = [];
+        document.querySelectorAll('a,button,input,select,textarea,[role=button],[role=tab],h1,h2,h3,h4,h5,th,td,label,li,span,p,option,summary').forEach(e => {
+          const t = norm(e.innerText || e.textContent || e.value || e.getAttribute('aria-label') || e.getAttribute('title') || e.getAttribute('placeholder') || '');
+          const k = t && textMarks.get(t);
+          if (!k || hits.has(k)) return;
+          const r = e.getBoundingClientRect();
+          if (r.width * r.height > 120000 || !usable(e)) return;
+          cands.push([k, e]);
+        });
+        cands.forEach(([k, e]) => { if (!hits.has(k) && !cands.some(([k2, e2]) => e2 !== e && k2 === k && e.contains(e2))) hits.set(k, e); });
+      }
+      const found = [];
+      let total = 0;
+      hits.forEach((e, k) => {
+        if (total >= 40) return;
+        const m = byKey.get(k);
         const r = e.getBoundingClientRect();
-        if (r.width < 6 || r.height < 6 || r.width * r.height > 120000 || total >= 40) return;
         window.__qaHl.push([e, e.style.outline, e.style.outlineOffset, e.style.backgroundColor]);
         e.style.outline = '3px solid ' + color; e.style.outlineOffset = '2px'; e.style.backgroundColor = color + '33';
         const b = document.createElement('div');
         b.setAttribute('data-qa-badge', '1');
-        b.textContent = String(n);
+        b.textContent = String(m.n);
         b.style.cssText = 'position:absolute;z-index:2147483646;pointer-events:none;font:700 13px/18px Arial,sans-serif;color:#fff;background:' + color +
           ';min-width:18px;height:18px;text-align:center;border-radius:9px;padding:0 4px;box-shadow:0 0 0 2px #fff;left:' + (r.left + sx - 8) + 'px;top:' + (r.top + sy - 12) + 'px;';
         document.body.appendChild(b);
-        found.add(n); total++;
+        const er = rectOf(e);
+        const cw = Math.min(docW, Math.max(620, er.w + 240)), ch = Math.max(240, er.h + 220);
+        const cx = Math.max(0, Math.min(docW - cw, er.x + er.w / 2 - cw / 2)), cy = Math.max(0, er.y - 90);
+        found.push({ n: m.n, k, rect: er, ctx: { x: Math.round(cx), y: Math.round(cy), w: Math.round(cw), h: Math.round(ch) }, lm: inFrame ? 'main' : landmark(e) });
+        total++;
       });
-      return Array.from(found);
+      return { found, landmarks, docW };
     }"""
     _CLEAR_HIGHLIGHT_JS = """() => {
       (window.__qaHl || []).forEach(([e, o, f, b]) => { e.style.outline = o; e.style.outlineOffset = f; e.style.backgroundColor = b; });
@@ -703,40 +920,73 @@ class DeepParityEngine:
     }"""
 
     def _numbered_marks(self, side: str) -> List[Dict[str, Any]]:
-        seen, marks = set(), []
-        for h in self._hl[side]:
-            key = _n(h["label"])
-            if key and key not in seen and len(marks) < 25:
-                seen.add(key)
-                marks.append({"n": len(marks) + 1, "label": h["label"], "note": h["note"]})
+        marks = []
+        for h in self._hl[side][:25]:
+            marks.append({"n": len(marks) + 1, "k": h["k"], "label": h["label"], "note": h["note"], "sel": h.get("sel", ""),
+                          "path": h.get("path", ""), "frame": h.get("frame", "page"), "txt": h.get("txt", "")})
         return marks
 
+    async def _outline_marks(self, page: Page, marks: List[Dict[str, Any]], color: str) -> Dict[str, Any]:
+        """Outlines + numbers every mark in the page and its iframes; returns where each one is (page coordinates)."""
+        by_frame: Dict[str, List[Dict[str, Any]]] = {"page": []}
+        for m in marks:
+            by_frame.setdefault(m.get("frame") or "page", []).append(m)
+        info: Dict[str, Any] = {"found": [], "landmarks": {}, "docW": 0}
+        for source, group in by_frame.items():
+            if source != "page" and not group:
+                continue
+            try:
+                frame = page.main_frame if source == "page" else self._frame(page, source)
+                if frame is None:
+                    continue
+                base = None
+                if source != "page":
+                    handle = await frame.frame_element()
+                    base = await handle.evaluate("e => { const r = e.getBoundingClientRect(); return { x: r.left + window.scrollX + e.clientLeft, y: r.top + window.scrollY + e.clientTop }; }")
+                res = await frame.evaluate(self._HIGHLIGHT_JS, [group, color, base, info["docW"] or 1366])
+                info["found"].extend(res["found"])
+                if source == "page":
+                    info["landmarks"], info["docW"] = res["landmarks"], res["docW"]
+            except Exception:
+                continue
+        return info
+
     async def _shoot_pair(self, page_old: Page, page_new: Page, index: int) -> Optional[Dict[str, Any]]:
-        """Full-page screenshots of both pages. Differing elements get a numbered outline (red on Old, green on New);
-        the numbers are explained in the returned legend. Items that cannot be seen on the page are flagged found=False."""
+        """Full-page screenshots of both pages. Every element a finding refers to gets a numbered outline (red on Old,
+        green on New). The result also carries each mark's coordinates and the page's header/nav/footer regions so the
+        dashboard can make the numbers clickable and crop a zoomed Old-vs-New view for any single difference."""
         if not self.evidence_dir:
             return None
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
         names = {"old": f"pair{index:02d}_old.jpg", "new": f"pair{index:02d}_new.jpg"}
-        legend: Dict[str, List[Dict[str, Any]]] = {"old": [], "new": []}
+        clean = {"old": f"pair{index:02d}_old_clean.jpg", "new": f"pair{index:02d}_new_clean.jpg"}
+        out: Dict[str, Any] = {**names, "old_clean": clean["old"], "new_clean": clean["new"]}
         try:
             for side, page, color in (("old", page_old, "#e5002b"), ("new", page_new, "#1a9c3c")):
                 marks = self._numbered_marks(side)
                 await banner_visible(page, False)
-                found: List[int] = []
-                if marks:
-                    try:
-                        found = await page.evaluate(self._HIGHLIGHT_JS, [marks, color])
-                    except Exception:
-                        pass
-                await page.screenshot(path=str(self.evidence_dir / names[side]), full_page=True, type="jpeg", quality=70, timeout=20000)
                 try:
-                    await page.evaluate(self._CLEAR_HIGHLIGHT_JS)
+                    await page.main_frame.evaluate(LAYOUT_JS)   # re-tag layout components after the reload
                 except Exception:
                     pass
+                info: Dict[str, Any] = {"found": [], "landmarks": {}, "docW": 0}
+                try:   # outline-free copy: the zoom view draws only the outline of the difference being shown
+                    await page.screenshot(path=str(self.evidence_dir / clean[side]), full_page=True, type="jpeg", quality=80, timeout=25000)
+                except Exception:
+                    out.pop(f"{side}_clean", None)
+                info = await self._outline_marks(page, marks, color)
+                await page.screenshot(path=str(self.evidence_dir / names[side]), full_page=True, type="jpeg", quality=72, timeout=25000)
+                for fr in page.frames:
+                    try:
+                        await fr.evaluate(self._CLEAR_HIGHLIGHT_JS)
+                    except Exception:
+                        pass
                 await banner_visible(page, True)
-                legend[side] = [{**m, "found": m["n"] in found} for m in marks]
-            return {**names, "marks_old": legend["old"], "marks_new": legend["new"]}
+                found = {f["k"]: f for f in info["found"]}
+                out[f"marks_{side}"] = [{**m, "found": m["k"] in found, **({"rect": found[m["k"]]["rect"], "ctx": found[m["k"]]["ctx"], "lm": found[m["k"]]["lm"]} if m["k"] in found else {})}
+                                        for m in marks]
+                out[f"landmarks_{side}"] = info["landmarks"]
+            return out
         except Exception:
             return None
 
@@ -774,6 +1024,7 @@ class DeepParityEngine:
             self.compare_controls(fo["controls"], fn["controls"], ctx,
                                   new_links=fn["navigation"] + fn["footer"] + fn["content_links"])
             self.compare_fields(fo["fields"], fn["fields"], ctx)
+            self.compare_layout(fo.get("layout", []), fn.get("layout", []), ctx)
             pairs = self.compare_tables(fo["tables"], fn["tables"], ctx)
             self.compare_list_area("Navigation Menu", fo["navigation"], fn["navigation"], ctx)
             self.compare_list_area("Content Links", fo["content_links"], fn["content_links"], ctx, severity="MEDIUM", mask_digits=True)
@@ -782,7 +1033,6 @@ class DeepParityEngine:
             return fo, fn, pairs
 
         fo, fn, pairs = await self._confirmed("static comparison", static_run, reload_pages)
-        evidence = await self._shoot_pair(page_old, page_new, self.pairs_compared)
 
         if pairs:
             await self._step(page_old, page_new, "Testing column sorting on both portals")
@@ -800,6 +1050,11 @@ class DeepParityEngine:
         await self._confirmed("hover", lambda: check_hover(self, page_old, page_new, ctx, include_menus), reload_pages)
         self.pairs_compared += 1
 
+        # Screenshots last, on freshly loaded pages, so every finding (language, hover, ...) has its elements marked.
+        await self._step(page_old, page_new, "Capturing screenshots")
+        await reload_pages()
+        evidence = await self._shoot_pair(page_old, page_new, self.pairs_compared - 1)
+
         mine = self.findings[before:]
         real = [f for f in mine if f["status"] != "ADDED"]
         if evidence:
@@ -808,7 +1063,9 @@ class DeepParityEngine:
             self.page_evidence.append({
                 "index": self.pairs_compared - 1, "old_url": old_url, "new_url": new_url,
                 "old": evidence["old"], "new": evidence["new"],
+                "old_clean": evidence.get("old_clean"), "new_clean": evidence.get("new_clean"),
                 "marks_old": evidence["marks_old"], "marks_new": evidence["marks_new"],
+                "landmarks_old": evidence.get("landmarks_old", {}), "landmarks_new": evidence.get("landmarks_new", {}),
                 "marked_old": sum(1 for m in evidence["marks_old"] if m["found"]),
                 "marked_new": sum(1 for m in evidence["marks_new"] if m["found"]), "findings": len(real),
                 "menus": list(self._menu_evidence)})

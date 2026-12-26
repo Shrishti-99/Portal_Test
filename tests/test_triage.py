@@ -36,7 +36,7 @@ def test_hover_is_classified_as_design_and_added_findings_are_ignored():
     fs = [finding("https://n/a", "Different hover colour on 'HOME' (header)", "Hover State", "HOVER_DIFFERENT", "LOW"),
           finding("https://n/a", "New controls added", status="ADDED", severity="INFO")]
     t = build_triage(fs, 1)
-    assert [i["class"] for i in t["issues"]] == ["DESIGN"] and t["summary"]["raw_findings"] == 1
+    assert [i["class"] for i in t["issues"]] == ["COSMETIC"] and t["summary"]["raw_findings"] == 1
 
 
 def test_accepted_issue_is_flagged_and_sorted_last(tmp_path):
@@ -54,3 +54,53 @@ def test_accepted_issue_is_flagged_and_sorted_last(tmp_path):
 def test_renamed_issue_title_keeps_its_scope():
     f = finding("https://n/a", "Dropdown Menus 'INFO': 3 label(s) reworded (same link target)", "Dropdown Menus", "RENAMED", "LOW", items=["'A' -> 'B'"])
     assert build_triage([f], 1)["issues"][0]["title"].startswith("Dropdown Menus 'INFO'")
+
+
+
+# ---------------------------------------------------------------- precise "expected"
+from reports.triage import base_key, is_accepted, item_key, page_key
+
+
+def order_finding(page, moved):
+    return finding(page, "Navigation Menu: order differs from Old (1 item(s) out of place)", "Navigation Menu", "ORDER_MISMATCH", "MEDIUM",
+                   items=[f"position {i}: old '{a}' / new '{b}'" for i, (a, b) in enumerate(moved, 1)])
+
+
+def test_different_reorderings_are_different_issues_so_accepting_one_keeps_the_other():
+    a, b = order_finding("https://n/a", [("Terms", "Privacy")]), order_finding("https://n/b", [("Home", "Apps")])
+    assert issue_key(a) != issue_key(b)
+    same_elsewhere = order_finding("https://n/c", [("Terms", "Privacy")])   # same reordering on another page, other position
+    same_elsewhere["items"] = ["position 7: old 'Terms' / new 'Privacy'"]
+    assert issue_key(a) == issue_key(same_elsewhere)
+    accepted = {issue_key(a): {}}
+    assert is_accepted(a, accepted) and is_accepted(same_elsewhere, accepted) and not is_accepted(b, accepted)
+
+
+def test_accept_on_this_page_only_leaves_other_pages_active():
+    fs = [finding(f"https://n/p{i}", "Control present in Old: link-button 'Logout' (header)", fid=f"F{i}") for i in range(3)]
+    key = issue_key(fs[0])
+    t = build_triage(fs, 3, {page_key(key, "https://n/p1"): {}})
+    issue = t["issues"][0]
+    assert not issue["accepted"] and issue["partially_accepted"]
+    assert [p["accepted"] for p in issue["pages"]] == [False, True, False]
+    assert [is_accepted(f, {page_key(key, "https://n/p1"): {}}) for f in fs] == [False, True, False]
+    everything = {page_key(key, f"https://n/p{i}"): {} for i in range(3)}
+    assert build_triage(fs, 3, everything)["issues"][0]["accepted"]
+
+
+def test_accept_single_item_of_a_list_issue():
+    f = finding("https://n/a", "Footer Links: 3 item(s) missing", "Footer Links", items=["Terms of Use", "Privacy", "Imprint"])
+    base = base_key(f)
+    one = {item_key(base, "MISSING", "Imprint"): {}}
+    issue = build_triage([f], 1, one)["issues"][0]
+    assert not issue["accepted"] and issue["partially_accepted"]
+    assert [i["accepted"] for i in issue["item_states"]] == [False, False, True]
+    all_three = {item_key(base, "MISSING", i): {} for i in f["items"]}
+    assert build_triage([f], 1, all_three)["issues"][0]["accepted"] and is_accepted(f, all_three)
+
+
+def test_layout_and_renamed_findings_are_cosmetic_not_regressions():
+    lay = finding("https://n/a", "Pagination: right-aligned on Old, left-aligned on New", "Layout / Position", "LAYOUT", "LOW")
+    ren = finding("https://n/a", "Navigation Menu: 3 label(s) reworded (same link target)", "Navigation Menu", "RENAMED", "LOW", items=["'A' -> 'B'"])
+    t = build_triage([lay, ren], 1)
+    assert {i["class"] for i in t["issues"]} == {"COSMETIC"} and t["summary"]["design_changes"] == 2

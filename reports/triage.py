@@ -9,6 +9,7 @@ sees "Control 'Logout' missing - 6 pages" once, with all affected pages and scre
 import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 SEV_RANK = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 1, "LOW": 2, "INFO": 3}
 REGION_SUFFIX = re.compile(r"\s*\((?:header|navigation|footer|content|toolbar|dropdown menu|side drawer|dialog|button|form / table)[^)]*\)\s*$", re.I)
@@ -18,7 +19,7 @@ CATEGORY = {
     "Buttons & Controls": "Missing or changed elements", "Form Fields": "Missing or changed elements",
     "Dropdown Options": "Missing or changed elements", "Navigation Menu": "Menus & links", "Footer Links": "Menus & links",
     "Content Links": "Menus & links", "Headings": "Content", "Table Columns": "Tables & data", "Table Data": "Tables & data",
-    "Sorting": "Tables & data", "Language": "Language", "Hover State": "Design (hover / colours)",
+    "Sorting": "Tables & data", "Language": "Language", "Hover State": "Design & layout", "Layout / Position": "Design & layout",
     "Catalog Filters": "Applications catalog", "Applications Catalog Order": "Applications catalog",
     "Page Load": "Page availability", "Dropdown Menus": "Menus & links",
 }
@@ -51,6 +52,8 @@ BUNDLE_LABEL = {
     ("Applications Catalog Order", "ORDER_MISMATCH"): "Application order differs",
     ("Sorting", "DIFFERENT"): "Column sorting behaves differently",
     ("Page Load", "BLOCKED"): "Pages that could not be compared",
+    ("Layout / Position", "LAYOUT"): "Layout: component sits on a different side (pagination, search box, title...)",
+    ("Layout / Position", "MISSING"): "Components (pagination / search / view switcher) not found on New",
     ("Dropdown Menus", "MISSING"): "Dropdown menu items missing (checked by opening the menus)",
     ("Dropdown Menus", "ORDER_MISMATCH"): "Dropdown menu item order differs",
     ("Dropdown Menus", "RENAMED"): "Dropdown menu wording changed (same target)",
@@ -62,14 +65,58 @@ def bundle_label(area: str, status: str) -> str:
     return BUNDLE_LABEL.get((area, status)) or f"{area}: {status.replace('_', ' ').lower()}"
 
 
-def issue_key(f: Dict[str, Any]) -> str:
-    """Page- and region-independent identity of a finding."""
+ITEM_KEY_STATUS = ("MISSING", "COLUMN_MISSING", "ADDED", "RENAMED", "HIDDEN_MISSING", "ORDER_MISMATCH")
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[\W_]+", "", (text or "").lower())
+
+
+def _item_token(status: str, item: str) -> str:
+    """Page-independent identity of one list item ('position 3:' prefixes differ per page and are dropped)."""
+    return _norm(re.sub(r"^position\s*#?\d+\s*:\s*", "", re.sub(r"^#\d+\s*:\s*", "", item)))
+
+
+def base_key(f: Dict[str, Any]) -> str:
+    """Identity of the *kind* of difference, without its list content (used for per-item 'expected')."""
     check = COUNT_PHRASE.sub("N item(s)", REGION_SUFFIX.sub("", f.get("check", "")))
-    key = f"{f['area']}|{f['status']}|{check}".lower()
+    return f"{f['area']}|{f['status']}|{check}".lower()
+
+
+def issue_key(f: Dict[str, Any]) -> str:
+    """Page- and region-independent identity of one exact difference. Includes the actual list content, so 'order differs
+    in the navigation' on one page is never confused with a different reordering elsewhere."""
+    key = base_key(f)
     items = f.get("items") or []
-    if items and f["status"] in ("MISSING", "COLUMN_MISSING", "ADDED", "RENAMED", "HIDDEN_MISSING"):
-        key += "|" + ",".join(sorted(re.sub(r"[\W_]+", "", i.lower()) for i in items))[:300]
+    if items and f["status"] in ITEM_KEY_STATUS:
+        key += "|" + ",".join(sorted({_item_token(f["status"], i) for i in items}))[:300]
     return key
+
+
+def page_path(url: str) -> str:
+    return (urlparse(url or "").path.rstrip("/").lower() or "/")
+
+
+def page_key(key: str, url: str) -> str:
+    return f"{key}@@{page_path(url)}"
+
+
+def item_key(base: str, status: str, item: str) -> str:
+    return f"{base}##{_item_token(status, item)}"
+
+
+def is_accepted(f: Dict[str, Any], accepted: Dict[str, Any]) -> bool:
+    """True when this finding was marked expected: exactly, for its page only, or because every item in it was."""
+    if not accepted:
+        return False
+    key = f.get("issue_key") or issue_key(f)
+    if key in accepted or page_key(key, f.get("page_new", "")) in accepted:
+        return True
+    items = f.get("items") or []
+    if items and f["status"] in ITEM_KEY_STATUS:
+        base = base_key(f)
+        return all(item_key(base, f["status"], i) in accepted for i in items)
+    return False
 
 
 def _title(f: Dict[str, Any]) -> str:
@@ -87,8 +134,8 @@ def _short(items: List[str], n: int) -> str:
 
 
 def _classify(f: Dict[str, Any]) -> str:
-    if f["area"] == "Hover State":
-        return "DESIGN"
+    if f["area"] in ("Hover State",) or f["status"] in ("LAYOUT", "RENAMED"):
+        return "COSMETIC"
     if f["severity"] == "HIGH" and f["status"] in BLOCKING_STATUS:
         return "REGRESSION"
     return "REVIEW"
@@ -104,7 +151,7 @@ def build_triage(findings: List[Dict[str, Any]], pages_tested: int, accepted: Op
         g = groups.get(key)
         if not g:
             g = groups[key] = {
-                "key": key, "title": _title(f), "area": f["area"], "category": CATEGORY.get(f["area"], "Other"),
+                "key": key, "base_key": base_key(f), "title": _title(f), "area": f["area"], "category": CATEGORY.get(f["area"], "Other"),
                 "status": f["status"], "severity": f["severity"], "class": _classify(f),
                 "old_value": f["old_value"], "new_value": f["new_value"], "explanation": f["explanation"],
                 "recommendation": f["recommendation"], "items": f.get("items") or [], "pages": [], "finding_ids": [],
@@ -113,8 +160,14 @@ def build_triage(findings: List[Dict[str, Any]], pages_tested: int, accepted: Op
         if SEV_RANK.get(f["severity"], 9) < SEV_RANK.get(g["severity"], 9):
             g["severity"] = f["severity"]
         g["finding_ids"].append(f.get("id", ""))
-        if not any(p["page_new"] == f["page_new"] for p in g["pages"]):
-            g["pages"].append({"page_old": f["page_old"], "page_new": f["page_new"], "evidence": f.get("evidence")})
+        page = next((p for p in g["pages"] if p["page_new"] == f["page_new"]), None)
+        if not page:
+            page = {"page_old": f["page_old"], "page_new": f["page_new"], "evidence": f.get("evidence"), "marks": [],
+                    "path": page_path(f["page_new"]), "accept_key": page_key(key, f["page_new"])}
+            g["pages"].append(page)
+        for m in f.get("marks") or []:
+            if m not in page["marks"]:
+                page["marks"].append(m)
 
     issues = list(groups.values())
     threshold = max(2, round(0.8 * max(pages_tested, 1)))
@@ -122,9 +175,21 @@ def build_triage(findings: List[Dict[str, Any]], pages_tested: int, accepted: Op
         g["page_count"] = len(g["pages"])
         g["finding_count"] = len(g["finding_ids"])
         g["site_wide"] = g["page_count"] >= threshold
-        g["accepted"] = g["key"] in accepted
-        if g["accepted"]:
-            g["accepted_note"] = accepted[g["key"]].get("note", "")
+        whole = g["key"] in accepted
+        for p in g["pages"]:
+            p["accepted"] = whole or p["accept_key"] in accepted
+        g["item_states"] = []
+        if g["items"] and g["status"] in ITEM_KEY_STATUS:
+            for it in g["items"]:
+                k = item_key(g["base_key"], g["status"], it)
+                g["item_states"].append({"text": it, "key": k, "accepted": whole or k in accepted})
+        all_pages = bool(g["pages"]) and all(p["accepted"] for p in g["pages"])
+        all_items = bool(g["item_states"]) and all(i["accepted"] for i in g["item_states"])
+        g["accepted"] = whole or all_pages or all_items
+        g["partially_accepted"] = not g["accepted"] and (any(p["accepted"] for p in g["pages"]) or any(i["accepted"] for i in g["item_states"]))
+        note_key = g["key"] if whole else next((p["accept_key"] for p in g["pages"] if p["accepted"]), None)
+        if g["accepted"] and note_key in accepted:
+            g["accepted_note"] = accepted[note_key].get("note", "")
     issues.sort(key=lambda g: (g["accepted"], SEV_RANK.get(g["severity"], 9), 0 if g["class"] == "REGRESSION" else 1, -g["page_count"], g["title"]))
     for i, g in enumerate(issues, 1):
         g["id"] = f"ISS-{i:03d}"
@@ -147,7 +212,7 @@ def build_triage(findings: List[Dict[str, Any]], pages_tested: int, accepted: Op
             "accepted_issues": len(issues) - len(active),
             "accepted_findings": accepted_findings,
             "regressions": sum(1 for g in active if g["class"] == "REGRESSION"),
-            "design_changes": sum(1 for g in active if g["class"] == "DESIGN"),
+            "design_changes": sum(1 for g in active if g["class"] == "COSMETIC"),
             "to_review": sum(1 for g in active if g["class"] == "REVIEW"),
             "site_wide": sum(1 for g in active if g["site_wide"]),
             "by_category": dict(sorted(by_cat.items(), key=lambda kv: -kv[1]["findings"])),

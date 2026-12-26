@@ -36,7 +36,7 @@ from core.run_store import (RUNS_DIR, diff_runs, new_run_id, previous_problem_ur
 from core.stability import wait_for_stable
 from core.ui_comparator import UIComparator
 from reports.report_generator import ReportGenerator
-from reports.triage import build_triage
+from reports.triage import build_triage, is_accepted
 
 BASE_DIR = Path(__file__).resolve().parent
 SESSIONS_DIR = BASE_DIR / ".sessions"
@@ -761,10 +761,10 @@ class PortalComparator:
         deep_findings = deep.findings if deep else []
         for i, f in enumerate(deep_findings, 1):
             f["id"] = f"PAR-{i:03d}"
-        triage = build_triage(deep_findings, data.get("deep_pages_tested", 0), load_accepted())
-        accepted_keys = {g["key"] for g in triage["issues"] if g["accepted"]}
+        accepted_map = load_accepted()
+        triage = build_triage(deep_findings, data.get("deep_pages_tested", 0), accepted_map)
         for f in deep_findings:
-            f["accepted"] = f.get("issue_key") in accepted_keys
+            f["accepted"] = is_accepted(f, accepted_map)
         deep_issues = [f for f in deep_findings if f["status"] != "ADDED" and not f["accepted"]]
         deep_additions = [f for f in deep_findings if f["status"] == "ADDED"]
 

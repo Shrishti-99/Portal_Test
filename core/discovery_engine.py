@@ -175,7 +175,9 @@ class DiscoveryEngine:
                 parsed_href = urlparse(href)
 
                 # Check if document
-                is_doc = any(parsed_href.path.lower().endswith(ext) for ext in doc_extensions) or "filemanager" in href or "download" in href.lower()
+                # A file manager's folder pages (.../filemanager/dialog.php?...fldr=/...) are navigation, not documents.
+                is_folder_view = "filemanager" in parsed_href.path.lower() or parsed_href.path.lower().endswith("dialog.php")
+                is_doc = any(parsed_href.path.lower().endswith(ext) for ext in doc_extensions) or ("download" in href.lower() and not is_folder_view)
                 if is_doc:
                     doc_item = {
                         "name": link["text"] or parsed_href.path.split("/")[-1],

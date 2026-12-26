@@ -141,6 +141,11 @@ TEXT_JS = r'''() => {
     if (e.closest('label,th,option,select,input,legend')) return 'form / table';
     return 'content';
   };
+  const cssPath = e => { const parts = []; let n = e;
+    while (n && n.nodeType === 1 && n !== document.documentElement) { let i = 1, sib = n; while ((sib = sib.previousElementSibling)) i++; parts.unshift(n.tagName.toLowerCase() + ':nth-child(' + i + ')'); n = n.parentElement; }
+    return 'html > ' + parts.join(' > '); };
+  const txtKey = e => ((e.innerText || e.textContent || e.value || '') + '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 30);
+  const where = e => ({ p: cssPath(e), t: txtKey(e) });
   const out = [];
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   let n;
@@ -150,12 +155,12 @@ TEXT_JS = r'''() => {
     const t = norm(n.textContent);
     if (t.length < 4) continue;
     if (!vis(el) && !menu(el)) continue;
-    out.push({ text: t, region: regionOf(el), hidden_menu: !vis(el) });
+    out.push({ text: t, region: regionOf(el), hidden_menu: !vis(el), ...where(el) });
   }
   document.querySelectorAll('[placeholder],[title],[aria-label],option').forEach(el => {
     if (el.closest(skip) || el.closest(cards)) return;
     const t = norm(el.tagName === 'OPTION' ? el.textContent : (el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('aria-label')));
-    if (t.length >= 4) out.push({ text: t, region: el.tagName === 'OPTION' ? 'form / table' : 'attribute (tooltip/placeholder)', hidden_menu: false });
+    if (t.length >= 4) out.push({ text: t, region: el.tagName === 'OPTION' ? 'form / table' : 'attribute (tooltip/placeholder)', hidden_menu: false, ...where(el.tagName === 'OPTION' ? (el.closest('select') || el) : el) });
   });
   return { lang: document.documentElement.lang || '', items: out };
 }'''
@@ -191,6 +196,9 @@ async def _collect_texts(page: Page) -> Dict[str, Any]:
             continue
         if frame == page.main_frame:
             merged["lang"] = data["lang"]
+        src = "page" if frame == page.main_frame else frame.url
+        for it in data["items"]:
+            it["frame"] = src
         merged["items"].extend(data["items"])
     return merged
 
@@ -264,7 +272,9 @@ async def check_language(engine, page_old: Page, page_new: Page, ctx: Dict[str, 
             f"{lang_name(target)} expected (Old portal does not show this text)",
             f"{lang_name(lang)}: '{text[:80]}' [{it['region']}{', hidden menu' if it['hidden_menu'] else ''}]",
             f"UI text '{text[:80]}' in the {it['region']} is {lang_name(lang)} (confidence {round(prob * 100)}%) while the page is {lang_name(target)}.",
-            "Provide the correct translation for this string.")
+            "Provide the correct translation for this string.",
+            marks=[{"side": "new", "label": text, "note": f"Wrong language ({lang_name(lang)}) on a {lang_name(target)} page",
+                    "p": it.get("p", ""), "t": it.get("t", ""), "frame": it.get("frame", "page")}])
     engine.functional.append({
         "test_name": f"Language consistency ({lang_name(target)})", "target_page": ctx["new_url"],
         "status": "FAIL" if flagged else "PASS",
@@ -277,6 +287,11 @@ TAG_JS = r'''(rootSel) => {
   const root = rootSel ? document.querySelector(rootSel) : document.body;
   if (!root) return [];
   const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+  const cssPath = e => { const parts = []; let n = e;
+    while (n && n.nodeType === 1 && n !== document.documentElement) { let i = 1, sib = n; while ((sib = sib.previousElementSibling)) i++; parts.unshift(n.tagName.toLowerCase() + ':nth-child(' + i + ')'); n = n.parentElement; }
+    return 'html > ' + parts.join(' > '); };
+  const txtKey = e => ((e.innerText || e.textContent || e.value || '') + '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 30);
+  const where = e => ({ p: cssPath(e), t: txtKey(e) });
   const vis = e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(e).visibility !== 'hidden'; };
   const regionOf = e => e.closest('.dropdown-menu') ? 'dropdown menu' : e.closest('header,#header,.header') ? 'header' :
     e.closest('nav,.navbar,.mod_navigation') ? 'navigation' : e.closest('footer,#footer,.footer') ? 'footer' : 'content';
@@ -293,7 +308,7 @@ TAG_JS = r'''(rootSel) => {
     const label = labelOf(e);
     if (!label) return;
     e.setAttribute('data-qa-h', String(items.length));
-    items.push({ i: items.length, label, region: regionOf(e) });
+    items.push({ i: items.length, label, region: regionOf(e), ...where(e) });
   });
   return items;
 }'''
@@ -369,7 +384,8 @@ async def _hover_scan(engine, page_old: Page, page_new: Page, ctx: Dict[str, Any
             engine._add(ctx, "Hover State", f"No hover effect on {label}", "LOW", "HOVER_MISSING",
                         f"On hover: {_describe(b_old, a_old)}", "On hover: no visible change",
                         f"{label} reacts to mouse hover on the Old portal but not on the New portal.",
-                        "Add the same :hover style as the Old portal.")
+                        "Add the same :hover style as the Old portal.",
+                        marks=[{"side": "old", "label": o["label"], "note": "Hover effect missing on New portal", "p": o.get("p", ""), "t": o.get("t", "")}, {"side": "new", "label": n["label"], "note": "Hover effect missing on New portal", "p": n.get("p", ""), "t": n.get("t", "")}])
         elif ch_old and ch_new:
             diffs = []
             for p, nm in (("bg", "background"), ("color", "text colour"), ("border", "border colour")):
@@ -379,12 +395,14 @@ async def _hover_scan(engine, page_old: Page, page_new: Page, ctx: Dict[str, Any
                 stats["differ"] += 1
                 engine._add(ctx, "Hover State", f"Different hover colour on {label}", "LOW", "HOVER_DIFFERENT",
                             f"Hover: {_describe(b_old, a_old)}", f"Hover: {_describe(b_new, a_new)}",
-                            "Hover colours differ: " + "; ".join(diffs), "Align hover colours with the Old portal.", diffs)
+                            "Hover colours differ: " + "; ".join(diffs), "Align hover colours with the Old portal.", diffs,
+                            marks=[{"side": "old", "label": o["label"], "note": "Hover colour differs", "p": o.get("p", ""), "t": o.get("t", "")}, {"side": "new", "label": n["label"], "note": "Hover colour differs", "p": n.get("p", ""), "t": n.get("t", "")}])
         if b_old["cursor"] == "pointer" and b_new["cursor"] != "pointer":
             stats["differ"] += 1
             engine._add(ctx, "Hover State", f"Cursor is not a pointer on {label}", "LOW", "DIFFERENT",
                         "cursor: pointer", f"cursor: {b_new['cursor']}", "Clickable control does not show the hand cursor.",
-                        "Set cursor: pointer.")
+                        "Set cursor: pointer.",
+                        marks=[{"side": "old", "label": o["label"], "note": "Cursor is not a pointer on New portal", "p": o.get("p", ""), "t": o.get("t", "")}, {"side": "new", "label": n["label"], "note": "Cursor is not a pointer on New portal", "p": n.get("p", ""), "t": n.get("t", "")}])
 
 
 async def check_hover(engine, page_old: Page, page_new: Page, ctx: Dict[str, Any], include_menus: bool):

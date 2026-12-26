@@ -10,7 +10,7 @@ if [ ! -d .venv ]; then
   "$PYTHON" -m venv .venv
 fi
 
-if ! .venv/bin/python -c "import fastapi, uvicorn, playwright, langdetect" 2>/dev/null; then
+if ! .venv/bin/python -c "import fastapi, uvicorn, playwright, langdetect, PIL, openpyxl" 2>/dev/null; then
   echo "Installing dependencies..."
   .venv/bin/python -m pip install -r requirements.txt
 fi

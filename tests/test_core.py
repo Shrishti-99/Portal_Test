@@ -83,3 +83,33 @@ def test_crawler_skips_logout_query_variants_and_sibling_apps():
     assert eng._normalize_url("https://portal.mazdaeur.com/explorer") is None
     assert eng._normalize_url("https://portal.mazdaeur.com/mme/user-manuals.html") == "https://portal.mazdaeur.com/mme/user-manuals.html"
     assert eng._normalize_url("https://other.example.com/mme/x.html") is None
+
+
+def test_file_manager_folder_pages_are_not_documents():
+    """The Old portal's iframe file manager exposes folders as dialog.php?...fldr= links: navigation, not downloadable files."""
+    import asyncio
+    from core.discovery_engine import DiscoveryEngine
+
+    class FakePage:
+        url = "https://portal.mazdaeur.com/mmdk/"
+        frames: list = []
+        main_frame = None
+
+        async def goto(self, *a, **k):
+            class R: status = 200
+            return R()
+
+        async def wait_for_timeout(self, *a): pass
+        async def title(self): return "t"
+
+        async def evaluate(self, js, *a):
+            if "allLinks" in js:
+                return {"headings": [], "interactive": {}, "allLinks": [
+                    {"text": "dialog.php", "href": "https://portal.mazdaeur.com/mmdk/vendor/filemanager/dialog.php?fldr=/X&lang=da", "target": ""},
+                    {"text": "Manual", "href": "https://portal.mazdaeur.com/mmdk/files/manual.pdf", "target": ""}]}
+            return None
+
+    FakePage.main_frame = FakePage
+    eng = DiscoveryEngine("https://portal.mazdaeur.com/mmdk/")
+    entry = asyncio.run(eng.inspect_single_page(FakePage(), "https://portal.mazdaeur.com/mmdk/", 0))
+    assert [d["name"] for d in entry["documents"]] == ["Manual"]

@@ -4,6 +4,7 @@ Web UI plus a small job API: a run is started in the background and the dashboar
 Listens on 127.0.0.1 only and rejects requests whose Host header is not a loopback name (DNS-rebinding guard).
 """
 
+import asyncio
 import os
 import re
 import socket
@@ -13,7 +14,7 @@ from typing import List, Literal, Optional
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -35,7 +36,7 @@ app = FastAPI(
 )
 jobs = JobManager()
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
-EVIDENCE_FILE = re.compile(r"^(pair|menu)\d+(_\d+)?_(old|new)\.(jpg|png)$")
+EVIDENCE_FILE = re.compile(r"^(pair|menu)\d+(_\d+)?_(old|new)(_clean)?\.(jpg|png)$")
 
 
 def _host_name(header: str) -> str:
@@ -159,6 +160,17 @@ async def run_evidence(run_id: str, filename: str):
         raise HTTPException(status_code=404, detail="Not found")
     return FileResponse(path, media_type="image/jpeg" if path.suffix == ".jpg" else "image/png",
                         headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/runs/{run_id}/export")
+async def export_run(run_id: str, format: Literal["zip", "xlsx", "csv", "html"] = "zip", include_expected: bool = False):
+    """Issue-tracker export for project managers: Excel with embedded screenshots, CSV, HTML, or everything as a ZIP."""
+    from reports.exporter import build_export
+    report = load_report(run_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="Unknown run")
+    data, filename, media = await asyncio.to_thread(build_export, report, run_dir(run_id), format, include_expected, accepted_store.load_accepted())
+    return Response(content=data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
 class AcceptRequest(BaseModel):

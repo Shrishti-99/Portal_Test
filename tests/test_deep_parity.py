@@ -164,7 +164,60 @@ def test_controls_invisible_on_old_are_low_priority_not_high_missing():
 
 def test_numbered_marks_are_unique_and_explained():
     e = _engine()
-    e._highlight("old", ["Print page", "print  PAGE", "Other"], "Missing on New portal")
+    e._add(CTX, "Buttons & Controls", "x", "HIGH", "MISSING", "a", "b", "c", "d",
+           marks=e._label_marks("old", ["Print page", "print  PAGE", "Other"], "Missing on New portal"))
     marks = e._numbered_marks("old")
     assert [(m["n"], m["label"]) for m in marks] == [(1, "Print page"), (2, "Other")]
     assert all(m["note"] == "Missing on New portal" for m in marks)
+    assert [r["k"] for r in e.findings[0]["marks"]] == ["printpage", "other"]
+
+
+# ---------------------------------------------------------------- layout / position
+def lay(kind, align, x=100):
+    return {"kind": kind, "label": kind, "align": align, "x": x, "top": 900, "w": 300, "count": 5}
+
+
+def test_pagination_on_the_other_side_is_a_layout_finding_with_marks_on_both_sides():
+    e = _engine()
+    e.compare_layout([lay("pagination", "right", 900), lay("page-title", "left")], [lay("pagination", "left", 130), lay("page-title", "left")], CTX)
+    assert [(f["area"], f["status"], f["severity"]) for f in e.findings] == [("Layout / Position", "LAYOUT", "LOW")]
+    f = e.findings[0]
+    assert "right-aligned on Old, left-aligned on New" in f["check"]
+    assert {m["side"] for m in f["marks"]} == {"old", "new"}
+    assert f["marks"][0]["k"] == 'sel:[data-qa-lay="pagination"]'
+
+
+def test_missing_pagination_is_medium_and_never_blocks_the_gate():
+    e = _engine()
+    e.compare_layout([lay("pagination", "right")], [], CTX)
+    assert e.findings[0]["severity"] == "MEDIUM" and e.findings[0]["status"] == "MISSING"
+    e2 = _engine()
+    e2.compare_layout([lay("breadcrumb", "left")], [], CTX)      # breadcrumb absence is not reported at all
+    assert e2.findings == []
+
+
+def test_marks_are_identified_by_element_position_not_by_label():
+    """Unlabeled dropdowns / radios used to be impossible to outline: identity is now the element's page position."""
+    e = _engine()
+    fields = [{"kind": "select", "label": "", "placeholder": "", "options": ["Mostly visited", "A-Z"], "p": "html > body:nth-child(2) > div:nth-child(1) > select:nth-child(3)", "t": "", "frame": "page"},
+              {"kind": "radio", "label": "", "placeholder": "", "options": [], "p": "html > body:nth-child(2) > form:nth-child(2) > input:nth-child(1)", "t": "", "frame": "page"}]
+    e.compare_fields(fields, [], CTX)
+    assert len(e.findings) == 2
+    keys = [f["marks"][0]["k"] for f in e.findings]
+    assert all(k.startswith("e:") for k in keys) and keys[0] != keys[1]
+    assert [m["label"] for m in e._numbered_marks("old")] == ["dropdown with options: Mostly visited, A-Z", "radio (no visible label)"]
+    assert e._numbered_marks("old")[0]["path"].endswith("select:nth-child(3)")
+    # two different unlabeled dropdowns are two different issues (so "expected" on one never hides the other)
+    other = {**fields[0], "options": ["Hrvatski", "English"], "p": "html > body:nth-child(2) > select:nth-child(9)"}
+    e2 = _engine(); e2.compare_fields([fields[0], other], [], CTX)
+    assert e2.findings[0]["check"] != e2.findings[1]["check"]
+
+
+def test_list_findings_outline_the_exact_items_including_order_changes():
+    e = _engine()
+    old = [{"text": "Terms", "href": "", "visible": True, "p": "p1", "t": "terms"}, {"text": "Privacy", "href": "", "visible": True, "p": "p2", "t": "privacy"}]
+    new = [{"text": "Privacy", "href": "", "visible": True, "p": "q1", "t": "privacy"}, {"text": "Terms", "href": "", "visible": True, "p": "q2", "t": "terms"}]
+    e.compare_list_area("Footer Links", old, new, CTX, text_fallback=False)
+    f = e.findings[0]
+    assert f["status"] == "ORDER_MISMATCH" and {m["side"] for m in f["marks"]} == {"old", "new"}
+    assert {h["path"] for h in e._hl["old"]} == {"p1", "p2"} and {h["path"] for h in e._hl["new"]} == {"q1", "q2"}
