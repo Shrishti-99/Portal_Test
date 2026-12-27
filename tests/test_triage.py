@@ -104,3 +104,12 @@ def test_layout_and_renamed_findings_are_cosmetic_not_regressions():
     ren = finding("https://n/a", "Navigation Menu: 3 label(s) reworded (same link target)", "Navigation Menu", "RENAMED", "LOW", items=["'A' -> 'B'"])
     t = build_triage([lay, ren], 1)
     assert {i["class"] for i in t["issues"]} == {"COSMETIC"} and t["summary"]["design_changes"] == 2
+
+
+def test_expected_applies_to_every_market_and_portal():
+    hu = finding("https://hu.portal.mazdaeur.com/news", "Control present in Old: link-button 'A' (header)")
+    de = finding("https://de.portal.mazdaeur.com/news", "Control present in Old: link-button 'A' (header)")
+    assert issue_key(hu) == issue_key(de) and page_key(issue_key(hu), hu["page_new"]) == page_key(issue_key(de), de["page_new"])
+    everywhere = {issue_key(hu): {}}
+    page_only = {page_key(issue_key(hu), hu["page_new"]): {}}
+    assert is_accepted(de, everywhere) and is_accepted(de, page_only)

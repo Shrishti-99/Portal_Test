@@ -415,8 +415,7 @@
                             <option value="COSMETIC">Cosmetic / layout (small)</option>
                             <option value="SITEWIDE">Site-wide only</option>
                         </select>
-                        <div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="issueShowAccepted" onchange="renderIssues()"><label class="form-check-label small" for="issueShowAccepted">Show accepted</label></div>
-                        <button class="btn btn-sm btn-outline-success ms-auto" onclick="openAccepted()" title="Everything you marked as expected. Revoke from here."><i class="fa-solid fa-list-check me-1"></i>Expected list (<span id="acceptedBtnCount">0</span>)</button>
+                        <button class="btn btn-sm btn-outline-success ms-auto" onclick="openAccepted()" title="Everything marked as expected is shown only here, for every portal and country. Revoke from here."><i class="fa-solid fa-list-check me-1"></i>Expected list (<span id="acceptedBtnCount">0</span>)</button>
                         <button class="btn btn-sm btn-outline-dark" onclick="openCompare(0)"><i class="fa-solid fa-image me-1"></i>Compare screenshots</button>
                         <div class="btn-group">
                             <button id="exportMenuBtn" class="btn btn-sm btn-primary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="fa-solid fa-file-export me-1"></i>Export for project manager</button>
@@ -425,8 +424,6 @@
                                 <a class="dropdown-item rounded" href="#" onclick="exportRun('zip');return false;"><i class="fa-solid fa-file-zipper me-2"></i><b>Complete package (ZIP)</b><div class="small text-muted">Excel + CSV + web page + all screenshots</div></a>
                                 <a class="dropdown-item rounded" href="#" onclick="exportRun('html');return false;"><i class="fa-solid fa-globe me-2"></i><b>Web page</b><div class="small text-muted">Open in a browser (images embedded via files)</div></a>
                                 <a class="dropdown-item rounded" href="#" onclick="exportRun('csv');return false;"><i class="fa-solid fa-file-csv me-2"></i><b>CSV only</b><div class="small text-muted">No pictures</div></a>
-                                <hr class="my-2">
-                                <div class="form-check small px-4"><input class="form-check-input" type="checkbox" id="exportExpected"><label class="form-check-label" for="exportExpected">Include differences marked as expected</label></div>
                             </div>
                         </div>
                     </div>
@@ -620,7 +617,7 @@
     <div class="modal-content">
       <div class="modal-header py-2"><h6 class="modal-title"><i class="fa-solid fa-list-check me-2"></i>Marked as expected (<span id="acceptedCount">0</span>)</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
       <div class="modal-body">
-        <p class="small text-muted">These differences are hidden in every run and never block the readiness gate. The list is saved in <code>config/accepted_differences.json</code> and can be committed so the whole team shares it.</p>
+        <p class="small text-muted">Differences listed here are removed from the Issues, Findings, Defect register and screenshot views, for every portal and country, in this and every future run, and never block the readiness gate. Revoke one to bring it back. The list is saved in <code>config/accepted_differences.json</code> and can be committed so the whole team shares it.</p>
         <table class="table table-sm"><thead><tr><th>Scope</th><th>Difference</th><th>Date</th><th></th></tr></thead><tbody id="acceptedBody"></tbody></table>
       </div>
     </div>
@@ -904,15 +901,44 @@ const issueById = id => triageData().issues.find(i => i.id === id);
 
 // ---- accepted ("expected") decisions: kept on the server, mirrored here so the page updates instantly
 let acceptedMap = {};
+let issueByKey = new Map();
 
 async function refreshAccepted() {
     try { const r = await fetch('/api/accepted', { cache: 'no-store' }); acceptedMap = r.ok ? await r.json() : {}; } catch (e) { acceptedMap = {}; }
     applyAccepted();
-    renderIssues();
+    rerenderAccepted();
 }
+
+// Anything marked as expected leaves every comparison view; it is listed only in the "Expected list".
+function rerenderAccepted() {
+    renderIssues();
+    if (fullReportData) { renderDeep(); renderDefects(); }
+    const cmp = document.getElementById('compareModal');
+    if (cmp && cmp.classList.contains('show')) renderCompare();
+}
+
+function isFindingAccepted(f) {
+    const g = issueByKey.get(f.issue_key);
+    if (!g) return !!f.accepted;
+    if (g.accepted) return true;
+    const p = g.pages.find(x => x.page_new === f.page_new);
+    return !!(p && p.accepted);
+}
+
+// outline numbers on a screenshot that belong only to differences marked as expected
+function hiddenMarks(pe) {
+    const gone = new Set(), live = new Set();
+    triageData().issues.forEach(g => g.pages.forEach(p => {
+        if (peFor(p) !== pe) return;
+        (p.marks || []).forEach(r => (g.accepted || p.accepted ? gone : live).add(r.side + ':' + r.k));
+    }));
+    return new Set([...gone].filter(x => !live.has(x)));
+}
+const visibleMarks = (pe, side) => { const h = hiddenMarks(pe); return (pe['marks_' + side] || []).filter(m => !h.has(side + ':' + m.k)); };
 
 function applyAccepted() {
     const t = triageData();
+    issueByKey = new Map(t.issues.map(g => [g.key, g]));
     t.issues.forEach(g => {
         const whole = g.key in acceptedMap;
         g.pages.forEach(p => { p.accepted = whole || (p.accept_key in acceptedMap); });
@@ -944,8 +970,19 @@ async function saveExpected(entries, label) {
         if (r.ok) { acceptedMap[e.key] = { title: e.title, note: e.note || '' }; done.push(e.key); }
     }
     if (!done.length) { toast('Could not save the decision.', null, true); return; }
-    applyAccepted(); renderIssues(); refreshDetailButtons();
+    applyAccepted(); rerenderAccepted(); pruneDetailViews();
     toast(`Marked as expected: ${label}`, () => revokeKeys(done));
+}
+
+// the zoomed view drops differences that were just marked expected (and closes when none are left)
+function pruneDetailViews() {
+    if (!views.length) return;
+    const before = views.length;
+    views = views.filter(v => !(v.issue && (v.issue.accepted || (v.pageIdx != null && v.issue.pages[v.pageIdx] && v.issue.pages[v.pageIdx].accepted))));
+    if (views.length === before) { refreshDetailButtons(); return; }
+    if (!views.length) { if (detailModal) detailModal.hide(); return; }
+    vi = Math.min(vi, views.length - 1);
+    renderDetail();
 }
 
 async function revokeKeys(keys) {
@@ -953,7 +990,7 @@ async function revokeKeys(keys) {
         try { await fetch('/api/accepted?key=' + encodeURIComponent(k), { method: 'DELETE' }); } catch (e) {}
         delete acceptedMap[k];
     }
-    applyAccepted(); renderIssues(); refreshDetailButtons(); renderAcceptedList();
+    applyAccepted(); rerenderAccepted(); refreshDetailButtons(); renderAcceptedList();
 }
 
 function markExpected(id) {            // this exact difference, everywhere
@@ -967,11 +1004,6 @@ function markExpectedPage(id, pi) {    // this difference, on one page only
 function markExpectedItem(id, ii) {    // one item of a list difference (e.g. one footer link out of six)
     const g = issueById(id); const it = g && g.item_states[ii]; if (!it) return;
     saveExpected([{ key: it.key, title: `${g.title.split(':')[0]}: item "${it.text.slice(0, 80)}" (everywhere)` }], `item "${it.text.slice(0, 50)}"`);
-}
-function undoExpected(id) {
-    const g = issueById(id); if (!g) return;
-    const keys = [g.key, ...g.pages.map(p => p.accept_key), ...(g.item_states || []).map(i => i.key)].filter(k => k in acceptedMap);
-    revokeKeys(keys);
 }
 function acceptBundle(label) {
     const mine = triageData().issues.filter(i => i.bundle === label && !i.accepted);
@@ -1021,22 +1053,22 @@ function renderIssues() {
     const box = document.getElementById('issuesBody');
     if (!box || !fullReportData) return;
     const t = triageData(), sm = t.summary || {};
-    const raw = (fullReportData.deep_parity_findings || []).filter(f => f.status !== 'ADDED').length;
+    const active = t.issues.filter(i => !i.accepted).length;
+    const raw = (fullReportData.deep_parity_findings || []).filter(f => f.status !== 'ADDED' && !isFindingAccepted(f)).length;
     const head = (sm.headline || []).map(h => '<li>' + esc(h) + '</li>').join('');
+    const activeBundles = (t.bundles || []).filter(b => t.issues.some(i => i.bundle === b.label && !i.accepted)).length;
     document.getElementById('triageHeadline').innerHTML =
-        `<strong>${raw} raw findings &rarr; ${sm.distinct_issues || 0} distinct issues &rarr; ${(t.bundles || []).length} groups.</strong>
+        `<strong>${raw} raw findings &rarr; ${active} distinct issues &rarr; ${activeBundles} groups.</strong>
          <span class="badge bg-danger">${sm.regressions || 0} likely regression</span>
          <span class="badge bg-warning text-dark">${sm.to_review || 0} to review</span>
          <span class="badge bg-secondary">${sm.design_changes || 0} cosmetic / layout</span>
          ${sm.site_wide ? `<span class="badge bg-light text-dark border">${sm.site_wide} site-wide</span>` : ''}
-         ${sm.accepted_issues ? `<span class="badge bg-success">${sm.accepted_issues} expected</span>` : ''}
          ${head ? '<ul class="mb-0 mt-1">' + head + '</ul>' : ''}`;
     document.getElementById('acceptedBtnCount').innerText = Object.keys(acceptedMap).length;
 
     const term = document.getElementById('issueSearch').value.toLowerCase().trim();
     const cls = document.getElementById('issueClass').value;
-    const showAcc = document.getElementById('issueShowAccepted').checked;
-    const keep = i => (showAcc || !i.accepted) &&
+    const keep = i => !i.accepted &&
         (cls === 'ALL' || (cls === 'SITEWIDE' ? i.site_wide : (cls === 'COSMETIC' ? isCosmetic(i.class) : i.class === cls))) &&
         (!term || (i.title + ' ' + i.bundle + ' ' + i.old_value + ' ' + i.new_value + ' ' + i.items.join(' ')).toLowerCase().includes(term));
 
@@ -1047,38 +1079,40 @@ function renderIssues() {
         const issues = t.issues.filter(i => i.bundle === b.label && keep(i));
         if (!issues.length) return;
         const rows = issues.map(i => {
-            const hasEv = i.pages.some(p => p.evidence);
-            const pages = i.pages.map((p, pi) => `<li class="${p.accepted ? 'text-decoration-line-through text-muted' : ''}">
+            const hasEv = i.pages.some(p => p.evidence && !p.accepted);
+            const openPages = i.pages.map((p, pi) => ({ p, pi })).filter(x => !x.p.accepted);
+            const pages = openPages.map(({ p, pi }) => `<li>
                 <a href="${esc(p.page_new)}" target="_blank" rel="noopener">${esc(pathOf(p.page_new))}</a>
                 ${p.evidence ? `<a href="#" class="ms-2" onclick="openIssue('${i.id}', ${pi});return false;">view image</a>` : ''}
-                ${p.accepted ? '<span class="badge bg-success ms-1">expected</span>' : (i.page_count > 1 ? `<a href="#" class="ms-2 text-success" onclick="markExpectedPage('${i.id}', ${pi});return false;">expected only here</a>` : '')}</li>`).join('');
+                ${openPages.length > 1 ? `<a href="#" class="ms-2 text-success" onclick="markExpectedPage('${i.id}', ${pi});return false;">expected only here</a>` : ''}</li>`).join('');
+            const openItems = (i.item_states || []).map((x, ii) => ({ x, ii })).filter(e => !e.x.accepted);
             const items = (i.item_states || []).length
-                ? `<details class="small"><summary>${i.item_states.length} item(s)${i.item_states.some(x => x.accepted) ? ` &middot; ${i.item_states.filter(x => x.accepted).length} expected` : ''}</summary>
-                    <ul class="mb-0">${i.item_states.map((x, ii) => `<li class="${x.accepted ? 'text-decoration-line-through text-muted' : ''}">${esc(x.text)}
-                        ${x.accepted ? '' : `<a href="#" class="ms-2 text-success" onclick="markExpectedItem('${i.id}', ${ii});return false;" title="Hide only this item, everywhere">expected</a>`}</li>`).join('')}</ul></details>`
+                ? `<details class="small"><summary>${openItems.length} item(s)</summary>
+                    <ul class="mb-0">${openItems.map(({ x, ii }) => `<li>${esc(x.text)}
+                        <a href="#" class="ms-2 text-success" onclick="markExpectedItem('${i.id}', ${ii});return false;" title="Hide only this item, everywhere">expected</a></li>`).join('')}</ul></details>`
                 : ((i.items || []).length ? `<details class="small"><summary>${i.items.length} item(s)</summary><ul class="mb-0">${i.items.map(x => '<li>' + esc(x) + '</li>').join('')}</ul></details>` : '');
-            return `<tr class="issue-row ${i.accepted ? 'issue-accepted' : ''}">
+            return `<tr class="issue-row">
                 <td class="font-monospace small">${esc(i.id)}</td>
                 <td><span class="badge ${sevBadge(i.severity)}">${esc(i.severity)}</span><div class="mt-1">${classBadge(i.class)}</div></td>
-                <td><div class="fw-semibold">${esc(i.title)}${i.partially_accepted ? ' <span class="badge bg-success">partly expected</span>' : ''}</div>
+                <td><div class="fw-semibold">${esc(i.title)}</div>
                     <div class="small text-muted">${esc(i.explanation)}</div>${items}
-                    <details class="small mt-1"><summary>${i.page_count} page(s)${i.site_wide ? ' &middot; <strong>site-wide</strong>' : ''} &middot; ${i.finding_count} raw finding(s)</summary><ul class="mb-0">${pages}</ul></details></td>
+                    <details class="small mt-1"><summary>${openPages.length} page(s)${i.site_wide ? ' &middot; <strong>site-wide</strong>' : ''}</summary><ul class="mb-0">${pages}</ul></details></td>
                 <td class="small">${esc(i.old_value)}</td><td class="small text-danger">${esc(i.new_value)}</td>
                 <td class="small text-nowrap">
                     ${hasEv ? btn('btn-outline-dark mb-1', `openIssue('${i.id}')`, '<i class="fa-solid fa-image"></i> View image', 'Open only this difference, zoomed, Old vs New') + '<br>' : ''}
-                    ${i.accepted
-                        ? btn('btn-outline-secondary', `undoExpected('${i.id}')`, 'Undo expected')
-                        : btn('btn-outline-success', `markExpected('${i.id}')`, '<i class="fa-solid fa-check"></i> Expected', i.page_count > 1 ? `Hide this exact difference on all ${i.page_count} pages. Use "expected only here" in the page list to hide it on one page.` : 'Hide this difference in all future runs')}
+                    ${btn('btn-outline-success', `markExpected('${i.id}')`, '<i class="fa-solid fa-check"></i> Expected', openPages.length > 1 ? `Hide this exact difference on all ${openPages.length} pages. Use "expected only here" in the page list to hide it on one page.` : 'Hide this difference in all future runs')}
                 </td></tr>`;
         }).join('');
-        const live = issues.filter(i => !i.accepted).length;
+        const live = issues.length;
+        const bundleKeys = new Set(t.issues.filter(i => i.bundle === b.label && !i.accepted).map(i => i.key));
+        const bundleFindings = (fullReportData.deep_parity_findings || []).filter(f => bundleKeys.has(f.issue_key) && !isFindingAccepted(f)).length;
         const groupKey = b.class === 'REGRESSION' ? 'REGRESSION' : (isCosmetic(b.class) ? 'COSMETIC' : 'REVIEW');
         shown += issues.length;
-        sections[groupKey].push(`<details class="mb-2 border rounded" ${(groupKey === 'REGRESSION' && !b.all_accepted && sections.REGRESSION.length < 3) ? 'open' : ''}>
+        sections[groupKey].push(`<details class="mb-2 border rounded" ${(groupKey === 'REGRESSION' && sections.REGRESSION.length < 3) ? 'open' : ''}>
             <summary class="bundle-sum p-2 bg-light d-flex flex-wrap align-items-center gap-2">
                 <span class="badge ${sevBadge(b.severity)}">${esc(b.severity)}</span>
                 <strong>${esc(b.label)}</strong>
-                <span class="text-muted small">${issues.length} issue(s) &middot; ${b.finding_count} raw finding(s) &middot; ${b.site_wide ? 'site-wide' : b.page_count + ' page(s)'}</span>
+                <span class="text-muted small">${issues.length} issue(s) &middot; ${bundleFindings} raw finding(s) &middot; ${b.site_wide ? 'site-wide' : b.page_count + ' page(s)'}</span>
                 <span class="small text-muted text-truncate" style="max-width:420px">${esc(b.examples.join(', '))}</span>
                 ${live ? `<button class="btn btn-sm btn-outline-secondary ms-auto" onclick="event.preventDefault();event.stopPropagation();acceptBundle('${esc(b.label).replace(/'/g, '&#39;')}')" title="Hides every issue in this group. To hide a single one, use the button on that issue.">Mark all ${live} in group expected</button>` : ''}
             </summary>
@@ -1095,12 +1129,11 @@ function renderIssues() {
 
 async function exportRun(format) {
     if (!fullReportData || !fullReportData.run_id) return;
-    const inc = document.getElementById('exportExpected').checked ? 1 : 0;
     const dd = bootstrap.Dropdown.getInstance(document.getElementById('exportMenuBtn'));
     if (dd) dd.hide();
     toast(format === 'csv' ? 'Preparing the CSV...' : 'Preparing the export with screenshots - this can take a few seconds...');
     try {
-        const res = await fetch(`/api/runs/${encodeURIComponent(fullReportData.run_id)}/export?format=${format}&include_expected=${inc}`, { cache: 'no-store' });
+        const res = await fetch(`/api/runs/${encodeURIComponent(fullReportData.run_id)}/export?format=${format}`, { cache: 'no-store' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const blob = await res.blob();
         const cd = res.headers.get('Content-Disposition') || '';
@@ -1156,6 +1189,7 @@ function buildIssueViews(issue, onlyPage) {
     const out = [];
     issue.pages.forEach((p, pi) => {
         if (onlyPage != null && pi !== onlyPage) return;
+        if (p.accepted) return;
         const pe = peFor(p);
         if (!pe) return;
         const seen = new Set();
@@ -1193,8 +1227,7 @@ function openDetailMark(peIdx, side, n) {
     const m = (pe['marks_' + side] || []).find(x => x.n === n && x.found);
     if (!m) return;
     // the issue(s) this mark belongs to, so the view can offer "expected" and show the explanation
-    const issue = triageData().issues.find(i => !i.accepted && i.pages.some(p => peFor(p) === pe && (p.marks || []).some(r => r.side === side && r.k === m.k)))
-               || triageData().issues.find(i => i.pages.some(p => peFor(p) === pe && (p.marks || []).some(r => r.side === side && r.k === m.k)));
+    const issue = triageData().issues.find(i => !i.accepted && i.pages.some(p => !p.accepted && peFor(p) === pe && (p.marks || []).some(r => r.side === side && r.k === m.k))) || null;
     curIssueId = issue ? issue.id : null;
     showViews([{ ...viewFromMark(pe, side, m, issue || null), pageUrl: pe.new_url }], 0);
 }
@@ -1247,9 +1280,8 @@ function refreshDetailButtons() {
     const v = views[vi], g = v && v.issue;
     if (!g) { box.innerHTML = ''; return; }
     const pi = v.pageIdx;
-    box.innerHTML = g.accepted
-        ? `<span class="badge bg-success">expected</span> <button class="btn btn-sm btn-outline-secondary" onclick="undoExpected('${g.id}')">Undo</button>`
-        : `<button class="btn btn-sm btn-success" onclick="markExpected('${g.id}')"><i class="fa-solid fa-check me-1"></i>Mark expected${g.page_count > 1 ? ' (all pages)' : ''}</button>
+    box.innerHTML = g.accepted ? '' :
+        `<button class="btn btn-sm btn-success" onclick="markExpected('${g.id}')"><i class="fa-solid fa-check me-1"></i>Mark expected${g.page_count > 1 ? ' (all pages)' : ''}</button>
            ${g.page_count > 1 && pi != null ? `<button class="btn btn-sm btn-outline-success" onclick="markExpectedPage('${g.id}', ${pi})">Expected only on this page</button>` : ''}`;
 }
 
@@ -1306,7 +1338,10 @@ function openCompare(idx) {
     if (!pe.length) { alert('No screenshots were captured for this run.'); return; }
     if (!compareModal) compareModal = new bootstrap.Modal(document.getElementById('compareModal'));
     const sel = document.getElementById('cmpPage');
-    sel.innerHTML = pe.map((p, i) => `<option value="${i}">${esc(pathOf(p.new_url))} &mdash; ${p.findings} finding(s), ${p.marked_old || 0} marked</option>`).join('');
+    sel.innerHTML = pe.map((p, i) => {
+        const hidden = (fullReportData.deep_parity_findings || []).filter(f => f.page_new === p.new_url && f.status !== 'ADDED' && isFindingAccepted(f)).length;
+        return `<option value="${i}">${esc(pathOf(p.new_url))} &mdash; ${Math.max(0, (p.findings || 0) - hidden)} finding(s), ${visibleMarks(p, 'old').length} marked</option>`;
+    }).join('');
     sel.value = String(Math.min(Math.max(idx || 0, 0), pe.length - 1));
     compareModal.show();
     renderCompare();
@@ -1348,11 +1383,12 @@ function placeHotspots() {
         wrap.querySelectorAll('.hot').forEach(h => h.remove());
         if (!img || !img.naturalWidth) return;
         const sc = img.clientWidth / img.naturalWidth;
-        (pe['marks_' + side] || []).filter(m => m.found).forEach(m => {
+        visibleMarks(pe, side).filter(m => m.found).forEach(m => {
             const d = document.createElement('div');
             d.className = 'hot hot-' + side;
             d.title = `#${m.n} ${m.label} \u2014 ${m.note}\n(click to zoom)`;
-            d.style.cssText = `left:${m.rect.x * sc}px;top:${m.rect.y * sc}px;width:${Math.max(m.rect.w * sc, 18)}px;height:${Math.max(m.rect.h * sc, 18)}px;`;
+            d.style.cssText = `left:${m.rect.x * sc}px;top:${m.rect.y * sc}px;width:${Math.max(m.rect.w * sc, 18)}px;height:${Math.max(m.rect.h * sc, 18)}px;` +
+                (wrap.dataset.clean ? `box-shadow:0 0 0 3px ${side === 'old' ? '#e5002b' : '#1a9c3c'};background:${side === 'old' ? '#e5002b' : '#1a9c3c'}33;` : '');
             d.innerHTML = `<span class="chip chip-${side}">${m.n}</span>`;
             d.onclick = () => openDetailMark(idx, side, m.n);
             wrap.appendChild(d);
@@ -1373,9 +1409,12 @@ function renderCompare() {
     const cls = 'cmp-scroll ' + (fit ? 'cmp-fit' : '');
     const oldEl = document.getElementById('cmpOld'), newEl = document.getElementById('cmpNew'), blend = document.getElementById('cmpBlend');
     oldEl.className = cls; newEl.className = cls; blend.className = cls;
-    oldEl.innerHTML = `<img src="${evUrl(p.old)}" alt="Old portal screenshot" onload="placeHotspots()">`;
-    newEl.innerHTML = `<img src="${evUrl(p.new)}" alt="New portal screenshot" onload="placeHotspots()">`;
-    blend.innerHTML = `<img src="${evUrl(p.new)}" alt="New"><img id="cmpTopImg" src="${evUrl(p.old)}" alt="Old" style="position:absolute;left:0;top:0;opacity:.5;${fit ? 'width:100%;' : ''}">`;
+    const clean = hiddenMarks(p).size > 0 && p.old_clean && p.new_clean;   // outline-free copies, so only the open differences are outlined
+    const oldSrc = evUrl(clean ? p.old_clean : p.old), newSrc = evUrl(clean ? p.new_clean : p.new);
+    oldEl.dataset.clean = newEl.dataset.clean = clean ? '1' : '';
+    oldEl.innerHTML = `<img src="${oldSrc}" alt="Old portal screenshot" onload="placeHotspots()">`;
+    newEl.innerHTML = `<img src="${newSrc}" alt="New portal screenshot" onload="placeHotspots()">`;
+    blend.innerHTML = `<img src="${newSrc}" alt="New"><img id="cmpTopImg" src="${oldSrc}" alt="Old" style="position:absolute;left:0;top:0;opacity:.5;${fit ? 'width:100%;' : ''}">`;
     applyOpacity();
     syncScroll(oldEl, newEl); syncScroll(newEl, oldEl);
     const legend = (marks, side, color, emptyText) => marks.length
@@ -1383,8 +1422,8 @@ function renderCompare() {
             ? `<div class="lg" onclick="openDetailMark(${idx}, '${side}', ${m.n})" title="Click to zoom"><span class="mk" style="background:${color}">${m.n}</span><strong>${esc(m.label)}</strong> &mdash; ${esc(m.note)} <span class="text-primary small">zoom</span></div>`
             : `<div class="text-muted"><span class="mk" style="background:#94a3b8">${m.n}</span>${esc(m.label)} &mdash; ${esc(m.note)} <span class="small">(not visible on the page: hidden menu / widget)</span></div>`).join('')
         : `<span class="text-muted">${emptyText}</span>`;
-    document.getElementById('cmpLegendOld').innerHTML = legend(p.marks_old || [], 'old', '#e5002b', 'No element on this page is marked.');
-    document.getElementById('cmpLegendNew').innerHTML = legend(p.marks_new || [], 'new', '#1a9c3c', 'Nothing marked as new-only.');
+    document.getElementById('cmpLegendOld').innerHTML = legend(visibleMarks(p, 'old'), 'old', '#e5002b', 'No element on this page is marked.');
+    document.getElementById('cmpLegendNew').innerHTML = legend(visibleMarks(p, 'new'), 'new', '#1a9c3c', 'Nothing marked as new-only.');
     document.getElementById('cmpMenus').innerHTML = (p.menus || []).length
         ? '<div class="border rounded p-2 bg-light"><div class="small fw-bold mb-1"><i class="fa-solid fa-bars me-1"></i>Dropdown menus that differ (screenshots taken with the menu open)</div>' +
           p.menus.map(m => `<div class="row g-2 mb-2"><div class="col-12 small fw-semibold">Menu &lsquo;${esc(m.label)}&rsquo;<div class="text-danger fw-normal">${esc(m.summary || '')}</div></div>
@@ -1415,7 +1454,39 @@ function switchMainTab(tabName, statusFilter) {
     }
 }
 
+function renderDefects() {
+    const defBody = document.getElementById('defectTableBody');
+    if (!defBody || !fullReportData) return;
+    const hiddenIds = new Set((fullReportData.deep_parity_findings || []).filter(isFindingAccepted).map(f => f.id));
+    const defects = (fullReportData.defect_register || []).filter(d => !hiddenIds.has(d.defect_id));
+    document.getElementById('kpiDefects').innerText = defects.length;
+    defBody.innerHTML = '';
+    if (defects.length === 0) {
+        defBody.innerHTML = '<tr><td colspan="6" class="text-center text-success py-4">Zero unresolved migration defects! All baseline gates pass.</td></tr>';
+        return;
+    }
+    defects.forEach(d => {
+        const sevBadge = d.severity === 'CRITICAL' ? 'bg-danger' : (d.severity === 'HIGH' ? 'bg-warning text-dark' : 'bg-info text-dark');
+        const ev = d.evidence && fullReportData.run_id
+            ? `<br><a class="small" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(d.evidence.old)}">Old screenshot</a> · <a class="small" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(d.evidence.new)}">New screenshot</a>` : '';
+        defBody.innerHTML += `
+            <tr>
+                <td class="fw-bold font-monospace">${esc(d.defect_id)}</td>
+                <td><span class="badge ${sevBadge}">${esc(d.severity)}</span>${d.confidence === 'CONFIRMED' ? '<div class="small text-success mt-1"><i class="fa-solid fa-check"></i> confirmed</div>' : ''}</td>
+                <td class="fw-semibold">${esc(d.title)}</td>
+                <td class="small">
+                    <strong>Expected:</strong> ${esc(d.expected)}<br>
+                    <strong>Actual:</strong> <span class="text-danger">${esc(d.actual)}</span>${ev}
+                </td>
+                <td class="small text-success">${esc(d.recommended_fix)}</td>
+                <td><a href="${esc(d.new_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark">Open</a></td>
+            </tr>
+        `;
+    });
+}
+
 function renderReport(data) {
+    applyAccepted();
     document.getElementById('resultsSection').style.display = 'block';
 
     const s = data.summary || {};
@@ -1481,31 +1552,7 @@ function renderReport(data) {
     `;
 
     // Render Defect Register Table
-    const defBody = document.getElementById('defectTableBody');
-    defBody.innerHTML = '';
-    const defects = data.defect_register || [];
-    if (defects.length === 0) {
-        defBody.innerHTML = '<tr><td colspan="6" class="text-center text-success py-4">Zero unresolved migration defects! All baseline gates pass.</td></tr>';
-    } else {
-        defects.forEach(d => {
-            const sevBadge = d.severity === 'CRITICAL' ? 'bg-danger' : (d.severity === 'HIGH' ? 'bg-warning text-dark' : 'bg-info text-dark');
-            const ev = d.evidence && fullReportData && fullReportData.run_id
-                ? `<br><a class="small" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(d.evidence.old)}">Old screenshot</a> · <a class="small" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(fullReportData.run_id)}/evidence/${encodeURIComponent(d.evidence.new)}">New screenshot</a>` : '';
-            defBody.innerHTML += `
-                <tr>
-                    <td class="fw-bold font-monospace">${esc(d.defect_id)}</td>
-                    <td><span class="badge ${sevBadge}">${esc(d.severity)}</span>${d.confidence === 'CONFIRMED' ? '<div class="small text-success mt-1"><i class="fa-solid fa-check"></i> confirmed</div>' : ''}</td>
-                    <td class="fw-semibold">${esc(d.title)}</td>
-                    <td class="small">
-                        <strong>Expected:</strong> ${esc(d.expected)}<br>
-                        <strong>Actual:</strong> <span class="text-danger">${esc(d.actual)}</span>${ev}
-                    </td>
-                    <td class="small text-success">${esc(d.recommended_fix)}</td>
-                    <td><a href="${esc(d.new_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-dark">Open</a></td>
-                </tr>
-            `;
-        });
-    }
+    renderDefects();
 
     // Render Page-by-Page Mapping Matrix
     const pageBody = document.getElementById('pageMatrixBody');
@@ -1607,6 +1654,7 @@ function renderDeep() {
     const area = document.getElementById('deepArea').value;
     const st = document.getElementById('deepStatus').value;
     const rows = (fullReportData.deep_parity_findings || []).filter(f => {
+        if (isFindingAccepted(f)) return false;
         if (st === 'ISSUES' && f.status === 'ADDED') return false;
         if (st === 'ADDED' && f.status !== 'ADDED') return false;
         if (area !== 'ALL' && f.area !== area) return false;
@@ -1620,7 +1668,10 @@ function renderDeep() {
     }
     const sevClass = { HIGH: 'bg-danger', MEDIUM: 'bg-warning text-dark', LOW: 'bg-info text-dark', INFO: 'bg-success' };
     rows.forEach(f => {
-        const items = (f.items || []).length ? `<details class="mt-1"><summary class="small text-primary">All ${f.items.length} item(s)</summary><ul class="small mb-0">${f.items.map(i => '<li>' + esc(i) + '</li>').join('')}</ul></details>` : '';
+        const g = issueByKey.get(f.issue_key);
+        const doneItems = new Set(((g && g.item_states) || []).filter(x => x.accepted).map(x => x.text));
+        const openList = (f.items || []).filter(i => !doneItems.has(i));
+        const items = openList.length ? `<details class="mt-1"><summary class="small text-primary">All ${openList.length} item(s)</summary><ul class="small mb-0">${openList.map(i => '<li>' + esc(i) + '</li>').join('')}</ul></details>` : '';
         body.innerHTML += `
             <tr class="${f.status === 'ADDED' ? '' : (f.severity === 'HIGH' ? 'table-danger' : '')}">
                 <td class="font-monospace small">${esc(f.id)}</td>

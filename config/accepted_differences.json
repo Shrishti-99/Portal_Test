@@ -1,0 +1,64 @@
+{
+  "accepted": {
+    "language|language_mismatch|text in english on a danish page: 'change thickness when highlighting items other than text'": {
+      "title": "Text in English on a Danish page: 'Change thickness when highlighting items other than text' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:29:53"
+    },
+    "hover state|hover_different|different hover colour on 'afdeling'": {
+      "title": "Different hover colour on 'AFDELING' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:33:41"
+    },
+    "hover state|hover_different|different hover colour on 'lokale link'": {
+      "title": "Different hover colour on 'LOKALE LINK' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:33:50"
+    },
+    "hover state|hover_different|different hover colour on 'hjem'": {
+      "title": "Different hover colour on 'HJEM' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:33:55"
+    },
+    "hover state|hover_different|different hover colour on 'vilkår for brug'": {
+      "title": "Different hover colour on 'Vilkår for brug' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:34:47"
+    },
+    "hover state|hover_different|different hover colour on 'fortrolighedserklæring'": {
+      "title": "Different hover colour on 'Fortrolighedserklæring' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:34:56"
+    },
+    "hover state|hover_different|different hover colour on 'søg'": {
+      "title": "Different hover colour on 'Søg' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:35:00"
+    },
+    "hover state|hover_different|different hover colour on 'presserende beskeder'": {
+      "title": "Different hover colour on 'Presserende beskeder' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:35:04"
+    },
+    "footer links|missing|footer links: n item(s) missing|httpsportalmazdaeurcom": {
+      "title": "Footer Links: 1 item(s) missing (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:35:16"
+    },
+    "hover state|hover_missing|no hover effect on 'information om udgiver'": {
+      "title": "No hover effect on 'Information om udgiver' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:35:21"
+    },
+    "footer links|order_mismatch|footer links: order differs from old (n item(s) out of place)|oldfortrolighedserklæringnewvilkårforbrug,oldvilkårforbrugnewfortrolighedserklæring": {
+      "title": "Footer Links: order differs from Old (1 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:35:25"
+    },
+    "footer links|renamed|footer links: n item(s) reworded (same link target)|kontoindstillingermyaccount": {
+      "title": "Footer Links: 1 label(s) reworded (same link target) — 'Kontoindstillinger' -> 'MY ACCOUNT' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-27T13:35:41"
+    }
+  }
+}
