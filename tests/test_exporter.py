@@ -95,11 +95,32 @@ def test_excel_tracker_has_the_screenshot_embedded_and_status_dropdown(run_dir):
     data, name, _ = build_export(_report([_defect(1)]), run_dir, "xlsx", False, {})
     wb = openpyxl.load_workbook(io.BytesIO(data))
     ws = wb["Issue tracker"]
-    assert wb.sheetnames == ["Issue tracker", "Summary"]
+    assert wb.sheetnames == ["Issue tracker", "Screenshots", "Summary"]
     assert [c.value for c in ws[1]][:3] == ["ID", "Status", "Priority"]
     assert len(ws._images) == 1                      # the issue's screenshot sits inside its row
     assert ws.auto_filter.ref and ws.freeze_panes == "D2"
     assert any("Open" in dv.formula1 for dv in ws.data_validations.dataValidation)
+
+
+def test_excel_row_links_to_the_full_size_picture_and_back(run_dir):
+    data, _, _ = build_export(_report([_defect(1)]), run_dir, "xlsx", False, {})
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    ws, big = wb["Issue tracker"], wb["Screenshots"]
+    headers = [c.value for c in ws[1]]
+    row = next(r for r in range(2, ws.max_row + 1) if ws.cell(row=r, column=1).value == "ISS-001")
+    link = ws.cell(row=row, column=headers.index("Full-size image") + 1)
+    assert link.value == "Open full size" and link.hyperlink.location == "'Screenshots'!A1"
+    assert len(big._images) == 1 and big._images[0].width > 1000        # full resolution, not the row thumbnail
+    assert ws._images[0].width <= 620 < big._images[0].width
+    assert big["L1"].hyperlink.location == f"'Issue tracker'!A{row}"
+
+
+def test_html_page_is_self_contained_with_open_copy_and_save(run_dir):
+    data, name, media = build_export(_report([_defect(1)]), run_dir, "html", False, {})
+    page = data.decode("utf-8")
+    assert name.endswith(".html") and media.startswith("text/html")
+    assert 'src="data:image/jpeg;base64,' in page and 'src="screenshots/' not in page
+    assert "copyImg(this)" in page and "saveImg(this)" in page and "zoom(this)" in page
 
 
 def test_issue_without_any_screenshot_still_exports(tmp_path):

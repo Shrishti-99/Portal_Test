@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Literal, Optional
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, SecretStr
 
@@ -136,8 +136,10 @@ async def job_cancel(job_id: str):
 
 
 @app.get("/api/runs")
-async def runs():
-    return list_runs()
+async def runs(limit: int = Query(0, ge=0, le=500)):
+    """Saved scans, newest first; `limit` keeps only the most recent ones (0 = all)."""
+    found = list_runs()
+    return found[:limit] if limit else found
 
 
 @app.get("/api/runs/{run_id}")
@@ -163,14 +165,19 @@ async def run_evidence(run_id: str, filename: str):
 
 
 @app.get("/api/runs/{run_id}/export")
-async def export_run(run_id: str, format: Literal["zip", "xlsx", "csv", "html"] = "zip", include_expected: bool = False):
-    """Issue-tracker export for project managers: Excel with embedded screenshots, CSV, HTML, or everything as a ZIP."""
+async def export_run(run_id: str, format: Literal["zip", "xlsx", "csv", "html"] = "zip", include_expected: bool = False, view: bool = False):
+    """Issue-tracker export for project managers: Excel with embedded screenshots, CSV, HTML, or everything as a ZIP.
+    `view=true` shows the HTML page in the browser tab instead of downloading it."""
     from reports.exporter import build_export
     report = load_report(run_id)
     if not report:
         raise HTTPException(status_code=404, detail="Unknown run")
     data, filename, media = await asyncio.to_thread(build_export, report, run_dir(run_id), format, include_expected, accepted_store.load_accepted())
-    return Response(content=data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+    inline = view and format == "html"
+    headers = {"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{filename}"', "Cache-Control": "no-store"}
+    if inline:   # the page needs no network at all; text copied from the portals can never call out
+        headers["Content-Security-Policy"] = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    return Response(content=data, media_type=media, headers=headers)
 
 
 class AcceptRequest(BaseModel):

@@ -2,9 +2,9 @@
 Issue-tracker export for project managers.
 
 Turns a saved run into:
-  - issue_tracker.xlsx  : one row per issue, screenshot embedded in the row, status / priority dropdowns
+  - issue_tracker.xlsx  : one row per issue, screenshot as a real picture in the row (full-size copy on its own sheet), status / priority dropdowns
   - issues.csv          : the same rows; the screenshot column holds the relative path of the image file
-  - issue_tracker.html  : the same, as a page that opens in any browser (images next to it)
+  - issue_tracker.html  : the same, as one self-contained page (screenshots embedded; open full size / copy / save buttons)
   - screenshots/*.jpg   : one Old-vs-New picture per issue with the differing element outlined and numbered
 
 Every issue of the dashboard is included, plus the findings that are not part of the element-level parity checks
@@ -12,6 +12,7 @@ Every issue of the dashboard is included, plus the findings that are not part of
 unless asked for.
 """
 
+import base64
 import csv
 import html
 import io
@@ -281,7 +282,7 @@ def _attach_screenshots(report: Dict[str, Any], rows: List[Dict[str, Any]], evid
         if img is None:
             continue
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=80)
+        img.save(buf, format="JPEG", quality=88)
         rel = f"screenshots/{_slug(row['ID'])}.jpg"
         files[rel] = buf.getvalue()
         row["Screenshot"] = rel
@@ -301,52 +302,85 @@ def build_csv(rows: List[Dict[str, Any]]) -> bytes:
     return ("\ufeff" + out.getvalue()).encode("utf-8")
 
 
+def _thumbnail(data: bytes, width: int = 620, max_height: int = 540) -> Tuple[bytes, int, int]:
+    """Smaller copy for the tracker row (the full-size picture lives on the 'Screenshots' sheet)."""
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    scale = min(1.0, width / im.width, max_height / im.height)
+    if scale < 1:
+        im = im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=85)
+    return buf.getvalue(), im.width, im.height
+
+
 def build_xlsx(report: Dict[str, Any], rows: List[Dict[str, Any]], files: Dict[str, bytes]) -> bytes:
     from openpyxl import Workbook
     from openpyxl.drawing.image import Image as XlImage
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.worksheet.hyperlink import Hyperlink
 
     wb = Workbook()
     ws = wb.active
     ws.title = "Issue tracker"
+    link_font = Font(color="0563C1", underline="single")
+    headers = HEADERS[:HEADERS.index("Screenshot") + 1] + ["Full-size image"] + HEADERS[HEADERS.index("Screenshot") + 1:]
     widths = {"ID": 11, "Status": 17, "Priority": 22, "Severity": 11, "Type": 17, "Category": 22, "Title": 44, "What is different": 58,
               "Old portal": 26, "New portal": 26, "Pages affected": 9, "Affected page URLs": 44, "Steps to reproduce": 52,
-              "Recommended fix": 40, "Screenshot": 62, "Assignee": 16, "Notes": 28, "Found in run": 16, "Run date": 12}
+              "Recommended fix": 40, "Screenshot": 90, "Full-size image": 16, "Assignee": 16, "Notes": 28, "Found in run": 16, "Run date": 12}
     head_fill = PatternFill("solid", fgColor="1F2937")
     thin = Side(style="thin", color="D1D5DB")
-    ws.append(HEADERS)
-    for c, h in enumerate(HEADERS, 1):
+    ws.append(headers)
+    for c, h in enumerate(headers, 1):
         cell = ws.cell(row=1, column=c)
         cell.font, cell.fill = Font(bold=True, color="FFFFFF"), head_fill
         cell.alignment = Alignment(vertical="center", wrap_text=True)
         ws.column_dimensions[get_column_letter(c)].width = widths[h]
     ws.row_dimensions[1].height = 24
     sev_fill = {"CRITICAL": "FECACA", "HIGH": "FECACA", "MEDIUM": "FDE68A", "LOW": "BAE6FD", "INFO": "E5E7EB"}
-    shot_col = HEADERS.index("Screenshot") + 1
+    shot_col = headers.index("Screenshot") + 1
+    full_col = headers.index("Full-size image") + 1
+    full_sheet = wb.create_sheet("Screenshots") if any(files.get(r["Screenshot"]) for r in rows) else None
+    next_full_row = 1
     for r, row in enumerate(rows, 2):
-        ws.append([_safe(row[h]) for h in HEADERS])
-        for c in range(1, len(HEADERS) + 1):
+        ws.append([_safe(row.get(h, "")) if h != "Full-size image" else None for h in headers])
+        for c in range(1, len(headers) + 1):
             cell = ws.cell(row=r, column=c)
             cell.alignment = Alignment(vertical="top", wrap_text=True)
             cell.border = Border(top=thin, bottom=thin, left=thin, right=thin)
-        ws.cell(row=r, column=HEADERS.index("Severity") + 1).fill = PatternFill("solid", fgColor=sev_fill.get(row["Severity"], "FFFFFF"))
+        ws.cell(row=r, column=headers.index("Severity") + 1).fill = PatternFill("solid", fgColor=sev_fill.get(row["Severity"], "FFFFFF"))
         height = 90
         data = files.get(row["Screenshot"])
-        if data:
-            im = Image.open(io.BytesIO(data))
-            target_w = 440
-            target_h = int(im.height * target_w / im.width)
-            xl = XlImage(io.BytesIO(data))
-            xl.width, xl.height = target_w, target_h
-            ws.add_image(xl, f"{get_column_letter(shot_col)}{r}")
+        if data and full_sheet is not None:
+            thumb, tw, th = _thumbnail(data)
+            xl = XlImage(io.BytesIO(thumb))
+            xl.width, xl.height = tw, th
+            ws.add_image(xl, f"{get_column_letter(shot_col)}{r}")   # a real picture: click it to select, Ctrl+C to copy
+            height = max(height, th * 0.75 + 6)
             ws.cell(row=r, column=shot_col).value = None
-            height = max(height, target_h * 0.75 + 6)
+
+            # the full-size copy sits on its own sheet, reachable from the row (and back again)
+            full = Image.open(io.BytesIO(data))
+            title_cell = full_sheet.cell(row=next_full_row, column=1, value=_safe(f"{row['ID']}  {row['Title']}")[:200])
+            title_cell.font = Font(bold=True, size=12)
+            back = full_sheet.cell(row=next_full_row, column=12, value="back to tracker row")
+            back.hyperlink = Hyperlink(ref=back.coordinate, location=f"'Issue tracker'!A{r}", display="back to tracker row")
+            back.font = link_font
+            big = XlImage(io.BytesIO(data))
+            big.width, big.height = full.width, full.height
+            full_sheet.add_image(big, f"A{next_full_row + 1}")
+            link = ws.cell(row=r, column=full_col, value="Open full size")
+            link.hyperlink = Hyperlink(ref=link.coordinate, location=f"'Screenshots'!A{next_full_row}", display="Open full size")
+            link.font = link_font
+            next_full_row += 3 + -(-full.height // 20)
         ws.row_dimensions[r].height = min(409, height)
+    if full_sheet is not None:
+        full_sheet.column_dimensions["A"].width = 40
+        full_sheet.sheet_view.zoomScale = 70
     last = max(2, len(rows) + 1)
     ws.freeze_panes = "D2"
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(HEADERS))}{last}"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last}"
     dv_status = DataValidation(type="list", formula1='"' + ",".join(STATUSES) + '"', allow_blank=True)
     dv_prio = DataValidation(type="list", formula1='"' + ",".join(PRIORITIES) + '"', allow_blank=True)
     ws.add_data_validation(dv_status); ws.add_data_validation(dv_prio)
@@ -375,36 +409,77 @@ def build_xlsx(report: Dict[str, Any], rows: List[Dict[str, Any]], files: Dict[s
     return buf.getvalue()
 
 
-def build_html(report: Dict[str, Any], rows: List[Dict[str, Any]]) -> bytes:
+_HTML_CSS = """body{font:14px/1.45 Arial,sans-serif;margin:24px;color:#0f172a}h1{margin:0 0 4px}table{border-collapse:collapse;width:100%}
+td{border:1px solid #d1d5db;padding:10px;vertical-align:top}tr:nth-child(even){background:#f8fafc}
+.b{color:#fff;padding:1px 7px;border-radius:9px;font-size:12px}.m{color:#475569}.fix{color:#166534}
+td:first-child{width:130px}td:last-child{width:660px}
+.sum{background:#fef2f2;border:1px solid #fecaca;padding:10px 14px;border-radius:6px;margin:12px 0}
+.shot{max-width:640px;width:100%;border:1px solid #cbd5e1;cursor:zoom-in;display:block}
+.acts{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}.acts button{border:1px solid #94a3b8;background:#fff;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12px}
+.acts button:hover{background:#f1f5f9}.msg{font-size:12px;color:#166534;align-self:center}
+#lb{display:none;position:fixed;inset:0;background:rgba(15,23,42,.92);z-index:9;overflow:auto;padding:20px}
+#lb img{display:block;margin:0 auto;max-width:none;background:#fff;cursor:zoom-out}
+#lb .bar{position:sticky;top:0;text-align:center;margin-bottom:10px}#lb .bar button{margin:0 4px;padding:5px 14px;border-radius:4px;border:0;cursor:pointer}"""
+
+_HTML_JS = """
+var lb=document.getElementById('lb'),lbImg=lb.querySelector('img');
+function zoom(img){lbImg.src=img.src;lbImg.dataset.name=img.dataset.name||'screenshot';lb.style.display='block';}
+function closeLb(){lb.style.display='none';}
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closeLb();});
+lbImg.onclick=closeLb;
+function say(el,t){var m=el.parentNode.querySelector('.msg')||document.createElement('span');m.className='msg';m.textContent=t;el.parentNode.appendChild(m);setTimeout(function(){m.textContent='';},4000);}
+function asPng(img,cb){var c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);c.toBlob(cb,'image/png');}
+function copyImg(btn,fromLb){var img=fromLb?lbImg:btn.closest('td').querySelector('.shot');
+  asPng(img,function(b){try{navigator.clipboard.write([new ClipboardItem({'image/png':b})]).then(function(){say(btn,'Copied - paste it into the tracker');},function(){say(btn,'Copy blocked: right-click the picture and choose Copy image');});}
+  catch(e){say(btn,'Copy blocked: right-click the picture and choose Copy image');}});}
+function saveImg(btn,fromLb){var img=fromLb?lbImg:btn.closest('td').querySelector('.shot');
+  asPng(img,function(b){var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(img.dataset.name||'screenshot')+'.png';document.body.appendChild(a);a.click();a.remove();});}
+"""
+
+
+def build_html(report: Dict[str, Any], rows: List[Dict[str, Any]], files: Optional[Dict[str, bytes]] = None) -> bytes:
+    """One self-contained page: the screenshots are embedded, so the file works wherever it is saved or sent."""
     esc = lambda v: html.escape("" if v is None else str(v)).replace("\n", "<br>")
+    files = files or {}
     es, summ = report.get("executive_summary", {}), report.get("summary", {})
     sev_cls = {"CRITICAL": "#dc2626", "HIGH": "#dc2626", "MEDIUM": "#d97706", "LOW": "#0284c7", "INFO": "#6b7280"}
     body = []
     for r in rows:
-        shot = f'<a href="{esc(r["Screenshot"])}" target="_blank"><img src="{esc(r["Screenshot"])}" alt="screenshot"></a>' if r["Screenshot"] else ""
+        data = files.get(r["Screenshot"])
+        shot = ""
+        if data:
+            src = "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+            shot = (f'<img class="shot" src="{src}" alt="Screenshot {esc(r["ID"])}" data-name="{esc(_slug(r["ID"]))}" onclick="zoom(this)" title="Click to open full size">'
+                    '<div class="acts"><button onclick="zoom(this.closest(\'td\').querySelector(\'.shot\'))">Open full size</button>'
+                    '<button onclick="copyImg(this)">Copy image</button><button onclick="saveImg(this)">Save image</button></div>')
         body.append(f"""<tr><td><b>{esc(r['ID'])}</b><br><span class="b" style="background:{sev_cls.get(r['Severity'], '#6b7280')}">{esc(r['Severity'])}</span><br><small>{esc(r['Priority'])}</small><br><small>{esc(r['Status'])}</small></td>
 <td><b>{esc(r['Title'])}</b><br><small class="m">{esc(r['Type'])} &middot; {esc(r['Category'])} &middot; {esc(r['Pages affected'])} page(s)</small><p>{esc(r['What is different'])}</p>
 <details><summary>Steps to reproduce / pages</summary><p>{esc(r['Steps to reproduce'])}</p><p><small>{esc(r['Affected page URLs'])}</small></p></details>
 <p class="fix"><b>Fix:</b> {esc(r['Recommended fix'])}</p></td><td>{shot}</td></tr>""")
-    doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Issue tracker - run {esc(report.get('run_id'))}</title>
-<style>body{{font:14px/1.45 Arial,sans-serif;margin:24px;color:#0f172a}}h1{{margin:0 0 4px}}table{{border-collapse:collapse;width:100%}}td{{border:1px solid #d1d5db;padding:10px;vertical-align:top}}
-tr:nth-child(even){{background:#f8fafc}}.b{{color:#fff;padding:1px 7px;border-radius:9px;font-size:12px}}img{{max-width:640px;border:1px solid #cbd5e1}}.m{{color:#475569}}.fix{{color:#166534}}
-td:first-child{{width:130px}}td:last-child{{width:660px}}.sum{{background:#fef2f2;border:1px solid #fecaca;padding:10px 14px;border-radius:6px;margin:12px 0}}</style></head><body>
-<h1>Regression test &ndash; issue tracker</h1>
-<div>Old: {esc(summ.get('old_portal_url'))} &nbsp; New: {esc(summ.get('new_portal_url'))} &nbsp; Run {esc(report.get('run_id'))}</div>
-<div class="sum"><b>{esc(es.get('production_readiness'))}</b> &middot; {len(rows)} issue(s)<ul>{''.join('<li>' + esc(b) + '</li>' for b in es.get('readiness_blockers', []))}</ul></div>
-<table>{''.join(body)}</table></body></html>"""
+    doc = ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+           f'<title>Issue tracker - run {esc(report.get("run_id"))}</title><style>{_HTML_CSS}</style></head><body>'
+           '<h1>Regression test &ndash; issue tracker</h1>'
+           f'<div>Old: {esc(summ.get("old_portal_url"))} &nbsp; New: {esc(summ.get("new_portal_url"))} &nbsp; Run {esc(report.get("run_id"))}</div>'
+           f'<div class="sum"><b>{esc(es.get("production_readiness"))}</b> &middot; {len(rows)} issue(s)'
+           f'<ul>{"".join("<li>" + esc(b) + "</li>" for b in es.get("readiness_blockers", []))}</ul></div>'
+           f'<table>{"".join(body)}</table>'
+           '<div id="lb"><div class="bar"><button onclick="copyImg(this,true)">Copy image</button><button onclick="saveImg(this,true)">Save image</button>'
+           '<button onclick="closeLb()">Close (Esc)</button></div><img alt="Full-size screenshot"></div>'
+           f'<script>{_HTML_JS}</script></body></html>')
     return doc.encode("utf-8")
 
 
 _README = """Issue tracker export
 ====================
-issue_tracker.xlsx   Excel tracker: one row per issue, screenshot embedded in the row. Status and Priority have dropdowns;
-                     Assignee and Notes are free for your team. Use the filter buttons in the header row.
-issue_tracker.html   The same list as a web page (open it in a browser; keep it next to the screenshots folder).
+issue_tracker.xlsx   Excel tracker: one row per issue with the screenshot as a real picture (click it, Ctrl+C to copy).
+                     "Open full size" in each row jumps to the full-size picture on the 'Screenshots' sheet.
+                     Status and Priority have dropdowns; Assignee and Notes are free for your team. Use the filter buttons.
+issue_tracker.html   The same list as one self-contained web page: screenshots are inside the file. Click a picture to open it
+                     full size; use Copy image / Save image, or right-click the picture and choose Copy image.
 issues.csv           The same rows as plain CSV (UTF-8). The Screenshot column links to the picture in screenshots/ when the
                      CSV is opened from this extracted folder.
-screenshots/         One Old-vs-New picture per issue; the differing element is outlined and numbered (red = Old, green = New).
+screenshots/         One Old-vs-New picture per issue (JPEG, full size); the differing element is outlined and numbered
+                     (red = Old, green = New). Open, copy or attach them directly.
 
 Priority: P1 = fix before release (likely regression), P2 = should fix / to review, P3 = minor or cosmetic.
 """
@@ -421,11 +496,11 @@ def build_export(report: Dict[str, Any], run_dir: Path, fmt: str = "zip", includ
     if fmt == "xlsx":
         return build_xlsx(report, rows, files), f"issue-tracker-{run_id}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     if fmt == "html":
-        return build_html(report, rows), f"issue-tracker-{run_id}.html", "text/html; charset=utf-8"
+        return build_html(report, rows, files), f"issue-tracker-{run_id}.html", "text/html; charset=utf-8"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("issue_tracker.xlsx", build_xlsx(report, rows, files))
-        z.writestr("issue_tracker.html", build_html(report, rows))
+        z.writestr("issue_tracker.html", build_html(report, rows, files))
         z.writestr("issues.csv", build_csv(rows))
         z.writestr("README.txt", _README)
         for rel, data in files.items():
