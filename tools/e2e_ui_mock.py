@@ -164,19 +164,62 @@ async def main(out, shot):
         await page.wait_for_selector("#paramMsg :text('Saved')", timeout=10000)
         check("SOP parameter saved", parameters_store.load(tmp / "parameters.json")["default"].get("hero_css_class") == "hero-section")
 
-        # --- undo
+        # --- revert: listed, preview first, then only some changes, then the rest
         await page.wait_for_selector("#undoBtn", state="visible", timeout=20000)
+        await page.wait_for_function("document.getElementById('revertList').innerText.includes('Can be reverted')", timeout=20000)
+        check("the run appears under 'Revert Contao changes' as revertable", "verified change" in await page.inner_text("#revertList"))
         await page.click("#undoBtn")
         await page.wait_for_selector("#undoModal.show")
-        await page.wait_for_timeout(500)
+        await page.wait_for_function("document.querySelectorAll('.undo-box').length >= 3")
+        modal_text = await page.inner_text("#undoChanges")
+        check("the revert list shows each change with current value -> restored value", "Pages: Home" in modal_text and "description" in modal_text and "\u2192" in modal_text, modal_text[:160])
+        await page.fill("#undoUser", "admin")
+        await page.fill("#undoPass", "pw")
+        await page.click("#undoPreview")
+        await page.wait_for_function("document.getElementById('verdictBanner').innerText.includes('PREVIEW')", timeout=200000)
+        check("preview saved nothing", home()["description"] == "Welcome to MMUK" and new_state["pages"][101][1]["urlSuffix"] == ".html")
+        check("preview is labelled and lists the restores", "Preview only" in await page.inner_text("#controlsBox") and "Restore:" in await page.inner_text("#itemsBody"))
+        await page.screenshot(path=shot + "_preview.png", full_page=True)
+
+        await page.wait_for_function("document.getElementById('revertList').innerText.includes('Can be reverted')", timeout=20000)
+        await page.click("#revertList button:has-text('Review')")
+        await page.wait_for_selector("#undoModal.show")
+        await page.wait_for_function("document.querySelectorAll('.undo-box').length >= 3")
+        await page.uncheck("#undoAll")
+        await page.check("label:has-text('Pages: Home') .undo-box")
+        await page.fill("#undoUser", "admin")
+        await page.fill("#undoPass", "pw")
+        await page.click("#undoGo")
+        await page.wait_for_function("document.getElementById('undoError').textContent.includes('confirmation')", timeout=10000)
+        check("a real revert needs the confirmation", home()["description"] == "Welcome to MMUK")
+        await page.check("#undoConfirm")
+        await page.click("#undoGo")
+        await page.wait_for_function("document.getElementById('verdictBanner').innerText.includes('restored and verified')", timeout=200000)
+        check("only the chosen change was reverted", home()["description"] == "" and new_state["pages"][101][1]["urlSuffix"] == ".html"
+              and all(p[1]["searchable"] == "yes" for p in new_state["pages"].values()))
+        await page.wait_for_function("document.getElementById('revertList').innerText.includes('Partly reverted')", timeout=20000)
+        check("the list shows the run as partly reverted", True)
+
+        await page.wait_for_selector("#undoBtn", state="visible", timeout=20000)
+        check("the rest can still be reverted from the results", "Revert the remaining" in await page.inner_text("#undoBtnText"))
+        await page.click("#undoBtn")
+        await page.wait_for_selector("#undoModal.show")
+        await page.wait_for_function("document.querySelectorAll('.undo-box:not(:disabled)').length >= 2")
         await page.fill("#undoUser", "admin")
         await page.fill("#undoPass", "pw")
         await page.check("#undoConfirm")
         await page.click("#undoGo")
         await page.wait_for_function("document.getElementById('verdictBanner').innerText.includes('restored and verified')", timeout=200000)
-        check("undo restored every value", home()["description"] == "" and home()["alias"] == "start" and new_state["pages"][101][1]["urlSuffix"] == ""
-              and new_state["modules"][21][1]["pages"] == "" and all(p[1]["searchable"] == "" for p in new_state["pages"].values()))
-        check("undo run has no problems", await page.inner_text("#kpiProblem") == "0")
+        check("the rest was reverted: every value is back", home()["description"] == "" and home()["alias"] == "start" and new_state["pages"][101][1]["urlSuffix"] == ""
+              and new_state["modules"][21][1]["pages"] == "" and all(p[1]["searchable"] == "" for p in new_state["pages"].values()),
+              f"desc={home()['description']!r} alias={home()['alias']!r} suffix={new_state['pages'][101][1]['urlSuffix']!r} social={new_state['modules'][21][1]['pages']!r} "
+              f"searchable={[p[1]['searchable'] for p in new_state['pages'].values()]} banner={(await page.inner_text('#verdictBanner'))[:200]!r}")
+        check("revert run has no problems", await page.inner_text("#kpiProblem") == "0")
+        await page.wait_for_timeout(1500)
+        src_run = (await page.inner_text("#verdictBanner")).split("of run ")[1].split(" ")[0]       # earlier e2e runs may still be listed
+        row = page.locator(f"#revertList .list-group-item:has-text('{src_run}')")
+        check("the list shows the run as reverted and offers nothing more", "Reverted" in await row.inner_text() and await row.locator("button:not([disabled])").count() == 0,
+              (await row.inner_text())[:200])
         await page.screenshot(path=shot + "_undo.png", full_page=True)
 
         await page.reload()

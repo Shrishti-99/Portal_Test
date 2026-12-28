@@ -170,6 +170,15 @@
         </div>
     </div>
 
+    <!-- Revert Contao changes made by earlier runs -->
+    <div class="card mt-3" id="revertCard">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span><i class="fa-solid fa-rotate-left me-2 text-danger"></i> Revert Contao changes <small class="text-muted fw-normal">(latest runs that changed the new portal)</small></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="loadRevertable()" title="Refresh"><i class="fa-solid fa-rotate"></i></button>
+        </div>
+        <div class="list-group list-group-flush" id="revertList"><div class="list-group-item small text-muted">Loading...</div></div>
+    </div>
+
     <!-- SOP parameters and remembered decisions -->
     <div class="card" id="settingsCard">
         <div class="card-header"><a class="text-decoration-none text-dark" data-bs-toggle="collapse" href="#settingsBody"><i class="fa-solid fa-clipboard-list me-2 text-danger"></i>SOP parameters (open questions) &amp; remembered decisions <small class="text-muted fw-normal">- click to expand</small></a></div>
@@ -231,7 +240,7 @@
                     <a class="btn btn-outline-secondary" id="exportCsv" href="#"><i class="fa-solid fa-file-csv me-1"></i>CSV</a>
                     <a class="btn btn-outline-secondary" id="exportJson" href="#"><i class="fa-solid fa-file-code me-1"></i>JSON</a>
                     <a class="btn btn-outline-secondary" id="exportBackup" href="#" style="display:none"><i class="fa-solid fa-box-archive me-1"></i>Backup</a>
-                    <button class="btn btn-outline-danger" id="undoBtn" style="display:none" onclick="openUndo()"><i class="fa-solid fa-rotate-left me-1"></i>Undo this run</button>
+                    <button class="btn btn-outline-danger" id="undoBtn" style="display:none" onclick="openUndo(this.dataset.run)"><i class="fa-solid fa-rotate-left me-1"></i><span id="undoBtnText">Revert this run</span></button>
                 </div>
             </div>
             <div class="card-body p-4">
@@ -265,20 +274,27 @@
     </div>
 </div>
 
-<!-- Undo -->
+<!-- Revert -->
 <div class="modal fade" id="undoModal" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
     <div class="modal-content border-0 shadow">
-      <div class="modal-header bg-danger text-white"><h5 class="modal-title"><i class="fa-solid fa-rotate-left me-2"></i>Undo this run</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-header bg-danger text-white"><h5 class="modal-title"><i class="fa-solid fa-rotate-left me-2"></i>Revert Contao changes <small class="fw-normal" id="undoRunId"></small></h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button></div>
       <div class="modal-body">
         <p class="small" id="undoInfo"></p>
-        <p class="small text-muted">Every field this run changed is set back to the value recorded before it. A record someone edited since is left alone. Nothing is deleted. Sign in with the Contao account again:</p>
-        <input class="form-control form-control-sm mb-2" id="undoUser" autocomplete="off" placeholder="Contao username">
-        <input type="password" class="form-control form-control-sm mb-2" id="undoPass" autocomplete="new-password" placeholder="Contao password">
-        <div class="form-check"><input class="form-check-input" type="checkbox" id="undoConfirm"><label class="form-check-label small" for="undoConfirm">Yes, restore the previous values on the new portal.</label></div>
+        <div class="d-flex justify-content-between align-items-center mb-1"><b class="small">Choose what to revert</b>
+            <label class="small"><input type="checkbox" id="undoAll" checked onchange="undoToggleAll()"> select all</label></div>
+        <div id="undoChanges" class="border rounded mb-3" style="max-height:280px; overflow:auto"></div>
+        <p class="small text-muted">Each selected field is set back to the value recorded before the run, and every restore is checked by re-reading it. A record someone edited since is left alone. Nothing is deleted. <b>Preview</b> reads the current values and shows what would be restored without saving anything. Sign in with your account again:</p>
+        <div class="row g-2 mb-2">
+            <div class="col-md-6"><input class="form-control form-control-sm" id="undoUser" autocomplete="off" placeholder="Portal SSO username"></div>
+            <div class="col-md-6"><input type="password" class="form-control form-control-sm" id="undoPass" autocomplete="new-password" placeholder="Portal SSO password"></div>
+        </div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="undoConfirm"><label class="form-check-label small" for="undoConfirm">Yes, restore the previous values of the selected changes on the new portal.</label></div>
         <div class="text-danger small mt-2" id="undoError"></div>
       </div>
-      <div class="modal-footer"><button class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button><button class="btn btn-danger btn-sm" id="undoGo" onclick="startUndo()">Undo</button></div>
+      <div class="modal-footer"><button class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-outline-dark btn-sm" id="undoPreview" onclick="startUndo(true)"><i class="fa-solid fa-eye me-1"></i>Preview (saves nothing)</button>
+        <button class="btn btn-danger btn-sm" id="undoGo" onclick="startUndo(false)"><i class="fa-solid fa-rotate-left me-1"></i>Revert selected</button></div>
     </div>
   </div>
 </div>
@@ -318,7 +334,7 @@ function resetAll() {
     $('itemFilter').value = 'ALL'; $('sectionFilter').value = '';
     $('max_records').value = 60; $('max_changes').value = 40;
     document.querySelectorAll('.sec-box').forEach(b => b.checked = b.value !== 'news-archives');
-    modeChanged(); switchTab('Items'); loadPlans(); loadSettings(); updateBackends();
+    modeChanged(); switchTab('Items'); loadPlans(); loadSettings(); updateBackends(); loadRevertable();
 }
 
 // Same rule as the server: new portal -> https://xxxx.portal.../contao ; old portal -> https://portal.../xxxx/contao
@@ -402,7 +418,8 @@ $('configForm').addEventListener('submit', async e => {
 // Starts a job (a run or an undo), follows it live and shows its report.
 async function runJob(url, payload, watch) {
     report = null; lastState = null; lastEventN = -1;
-    $('resultsSection').style.display = 'none'; $('formCard').style.display = 'none'; $('loader').style.display = 'block';
+    ['verdictBanner', 'controlsBox', 'planReviewBox', 'itemsBody', 'resultLog'].forEach(id => { const e = $(id); if (e) { e.innerHTML = ''; e.textContent = ''; } });   // nothing of the previous run may linger
+    $('resultsSection').style.display = 'none'; $('formCard').style.display = 'none'; $('revertCard').style.display = 'none'; $('loader').style.display = 'block';
     $('loaderLog').textContent = ''; $('liveItems').innerHTML = ''; $('approveBox').style.display = 'none';
     $('loaderBar').style.width = '0%'; $('loaderBar').innerText = '0%'; $('loaderPhase').innerText = 'Starting...';
     $('loaderHint').innerHTML = watch
@@ -422,7 +439,7 @@ async function runJob(url, payload, watch) {
     } catch (err) {
         alert('Configuration error: ' + err.message);
     } finally {
-        jobId = null; $('loader').style.display = 'none'; $('formCard').style.display = 'block'; loadPlans(); loadSettings();
+        jobId = null; $('loader').style.display = 'none'; $('formCard').style.display = 'block'; $('revertCard').style.display = 'block'; loadPlans(); loadSettings(); loadRevertable();
     }
 }
 
@@ -540,15 +557,23 @@ function renderControls(r) {
         const a = c.account || {};
         lines.push(`<i class="fa-solid ${a.privileged ? 'fa-triangle-exclamation text-warning' : 'fa-circle-check text-success'} me-1"></i>Contao account: ${a.privileged ? 'PRIVILEGED (' + esc((a.modules || []).join(', ')) + ')' : 'limited editing rights'}`);
     }
+    if (r.kind === 'configuration-undo') {
+        lines.push(r.preview ? `<i class="fa-solid fa-eye text-primary me-1"></i><b>Preview only:</b> nothing was changed. Check the list below, then use <i>Revert</i> to restore these values.`
+                             : `<i class="fa-solid fa-rotate-left text-success me-1"></i>Revert of run <b>${esc(r.source_run_id)}</b>: every restore was checked by re-reading the value. Changes edited by someone since are left alone and can be reverted later.`);
+    }
     $('controlsBox').innerHTML = lines.length ? `<div class="card"><div class="card-body py-2 small">${lines.map(l => `<div>${l}</div>`).join('')}</div></div>` : '';
 
     const backup = $('exportBackup');
     backup.style.display = apply && (c.backup_files || 0) > 0 ? 'inline-block' : 'none';
     backup.href = `/api/config/runs/${encodeURIComponent(r.run_id)}/backup.json`;
     $('undoBtn').style.display = 'none';
-    if (apply && (r.tiles || {}).applied > 0) {
-        fetch(`/api/config/runs/${encodeURIComponent(r.run_id)}/undo`, { cache: 'no-store' }).then(x => x.json()).then(u => {
-            if (report && report.run_id === r.run_id && u.undoable) { $('undoBtn').style.display = 'inline-block'; $('undoInfo').textContent = `${u.steps} verified change step(s) of run ${r.run_id} will be restored.`; }
+    const src = r.kind === 'configuration-undo' ? r.source_run_id : r.run_id;
+    if ((apply && (r.tiles || {}).applied > 0) || r.kind === 'configuration-undo') {
+        fetch(`/api/config/runs/${encodeURIComponent(src)}/undo`, { cache: 'no-store' }).then(x => x.json()).then(u => {
+            if (report && report.run_id === r.run_id && u.undoable) {
+                $('undoBtn').style.display = 'inline-block'; $('undoBtn').dataset.run = src;
+                $('undoBtnText').textContent = r.kind === 'configuration-undo' ? `Revert the remaining ${u.steps}` : 'Revert this run';
+            }
         }).catch(() => {});
     }
     renderPlanReview(r);
@@ -582,17 +607,66 @@ function useThisPlan(runId) {
     loadPlans(runId).then(() => { $('plan_run_id').value = runId; window.scrollTo({ top: 0, behavior: 'smooth' }); });
 }
 
-// ------------------------------------------------------------------ undo
-function openUndo() { $('undoError').textContent = ''; $('undoConfirm').checked = false; new bootstrap.Modal($('undoModal')).show(); }
-async function startUndo() {
-    if (!report) return;
-    if (!$('undoConfirm').checked) { $('undoError').textContent = 'Tick the confirmation first.'; return; }
+// ------------------------------------------------------------------ revert
+let undoRun = null;
+const whenOf = iso => { const d = new Date(iso); return isNaN(d) ? (iso || '') : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); };
+
+async function loadRevertable() {
+    const box = $('revertList');
+    if (!box) return;
+    try {
+        const res = await fetch('/api/config/revertable?limit=10', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const runs = await res.json();
+        box.innerHTML = runs.length ? runs.map(r => {
+            const state = !r.undoable ? '<span class="badge bg-secondary">Reverted</span>'
+                : (r.restored ? `<span class="badge bg-warning text-dark">Partly reverted (${r.restored} of ${r.applied})</span>` : '<span class="badge bg-success">Can be reverted</span>');
+            return `<div class="list-group-item d-flex flex-wrap align-items-center gap-3">
+                <div style="min-width:170px"><div class="fw-semibold">${esc(whenOf(r.generated_at))}</div><div class="small text-muted font-monospace">${esc(r.run_id)}</div></div>
+                <div class="small flex-grow-1">${esc(r.market || '')} &middot; ${esc(r.new_portal_url || '')}<br><span class="text-muted">${r.applied} verified change(s) &middot; by ${esc(r.operator || '?')}${r.undone_at ? ' &middot; last revert ' + esc(whenOf(r.undone_at)) : ''}</span></div>
+                ${state}
+                <button type="button" class="btn btn-sm btn-outline-danger" ${r.undoable ? '' : 'disabled'} onclick="openUndo('${esc(r.run_id)}')"><i class="fa-solid fa-rotate-left me-1"></i>Review &amp; revert</button>
+            </div>`;
+        }).join('') : '<div class="list-group-item small text-muted">No run has changed the new portal yet. After an apply run, it appears here and can be reverted at any time.</div>';
+    } catch (e) {
+        box.innerHTML = '<div class="list-group-item small text-danger">Could not read the revertable runs.</div>';
+    }
+}
+
+async function openUndo(runId) {
+    if (!runId) return;
+    let info;
+    try {
+        const res = await fetch(`/api/config/runs/${encodeURIComponent(runId)}/undo`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        info = await res.json();
+    } catch (e) { alert('Could not read run ' + runId + ': ' + e.message); return; }
+    if (!info.undoable) { alert(info.reason || 'Nothing to revert for this run.'); loadRevertable(); return; }
+    undoRun = { id: runId, info };
+    $('undoRunId').textContent = runId;
+    $('undoInfo').textContent = `${info.steps} of ${info.total} verified change(s) of this run can still be reverted${info.restored ? ` (${info.restored} already reverted)` : ''}.`;
+    $('undoChanges').innerHTML = info.changes.map((c, i) => `<label class="d-block p-2 border-bottom small ${c.restored ? 'text-muted' : ''}" style="cursor:${c.restored ? 'default' : 'pointer'}">
+        <input type="checkbox" class="undo-box me-2" value="${esc(c.step)}" ${c.restored ? 'disabled' : 'checked'} onchange="undoSync()">
+        <b>${esc(c.title)}</b>${c.restored ? ' <span class="badge bg-secondary">already reverted</span>' : ''}
+        <div class="ms-4">${c.fields.map(f => `<div><span class="val">${esc(f.name)}</span>: <span class="diff-new">${esc(f.now)}</span> &rarr; <span class="diff-old">${esc(f.restore_to)}</span></div>`).join('')}</div></label>`).join('');
+    $('undoAll').checked = true; $('undoError').textContent = ''; $('undoConfirm').checked = false;
+    if (!$('undoUser').value) $('undoUser').value = $('username').value;
+    new bootstrap.Modal($('undoModal')).show();
+}
+function undoToggleAll() { document.querySelectorAll('.undo-box:not(:disabled)').forEach(b => b.checked = $('undoAll').checked); }
+function undoSync() { const boxes = Array.from(document.querySelectorAll('.undo-box:not(:disabled)')); $('undoAll').checked = boxes.every(b => b.checked); }
+
+async function startUndo(dry) {
+    if (!undoRun) return;
+    const steps = Array.from(document.querySelectorAll('.undo-box:not(:disabled)')).filter(b => b.checked).map(b => b.value);
+    if (!steps.length) { $('undoError').textContent = 'Select at least one change.'; return; }
+    if (!dry && !$('undoConfirm').checked) { $('undoError').textContent = 'Tick the confirmation first (or use Preview).'; return; }
     const user = $('undoUser').value.trim(), pass = $('undoPass').value;
-    if (!user || !pass) { $('undoError').textContent = 'Enter the Contao username and password.'; return; }
-    const runId = report.run_id;
+    if (!user || !pass) { $('undoError').textContent = 'Enter your portal username and password.'; return; }
+    const runId = undoRun.id;
     bootstrap.Modal.getInstance($('undoModal')).hide();
     await runJob(`/api/config/runs/${encodeURIComponent(runId)}/undo`,
-        { username: user, password: pass, confirm: true, headless: !$('watch_live').checked, slow_mo_ms: parseInt($('slow_mo_ms').value, 10) || 0,
+        { username: user, password: pass, confirm: !dry, dry_run: !!dry, steps, headless: !$('watch_live').checked, slow_mo_ms: parseInt($('slow_mo_ms').value, 10) || 0,
           ignore_tls_errors: $('ignore_tls_errors').checked, allow_privileged_account: $('allow_privileged').checked }, $('watch_live').checked);
 }
 

@@ -84,7 +84,9 @@ def test_undo_and_backup_endpoints(api):
     assert client.get("/api/config/runs/cfg-20261201-000009/undo").json()["undoable"] is False
     r = client.post("/api/config/runs/cfg-20261201-000009/undo", json={"username": "u", "password": "p", "confirm": True})
     assert r.status_code == 409 and r.json()["detail"] == "Unknown run"
-    assert client.post("/api/config/runs/cfg-20261201-000009/undo", json={"username": "u", "password": "p", "confirm": False}).status_code == 422
+    assert client.post("/api/config/runs/cfg-20261201-000009/undo", json={"username": "u", "password": "p", "confirm": False}).status_code == 400
+    assert client.post("/api/config/runs/cfg-20261201-000009/undo", json={"username": "u", "password": "p", "dry_run": True}).status_code == 409   # a preview needs no confirmation
+    assert client.get("/api/config/revertable").json() == []
     assert client.get("/api/config/runs/cfg-20261201-000009/backup.json").status_code == 404
     folder = runs / "cfg-20261201-000009" / "backup"
     folder.mkdir(parents=True)

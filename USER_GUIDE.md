@@ -154,7 +154,7 @@ Open `http://127.0.0.1:8110/config`, or click **Portal Configuration** in the he
    - Tick **the environment confirmation** and **the backup confirmation**, select the approved plan, and start.
    - Each change is saved, re-read and compared. If the value does not match it is restored and the run stops.
 6. **Check the report.** After applying, an automatic read-only **verification pass** re-compares both backends, then a **public-side check** compares the public pages (social links, footer links, `.html` suffix, sampled internal links).
-7. **Undo** (if needed): click **Undo this run** to restore every field from the run's changelog. Records someone else edited since are left alone and reported. A run can be undone once.
+7. **Revert** (if needed): see 3.7. You can revert everything or only some changes, preview first, and come back later for the rest.
 
 ### 3.3 Sections compared field by field
 Tick which sections to compare under *Advanced settings*: **Pages, Frontend modules, Articles, Page layouts, News archives**. Records are paired by name (only when the name is unique on both sides). Every field is classified:
@@ -180,6 +180,19 @@ Expand **SOP parameters (open questions) & remembered decisions** on the page.
 
 ### 3.6 Safeguards that run automatically
 Stale-record guard (never overwrites a colleague's edit), side-effect check, retries and one automatic re-login, a limit on records per section (default 60) and changes per run (default 40), and one failing area never stops the others. Backups and the changelog are written to `config_runs/<run>/` (not committed to git).
+
+### 3.7 Revert Contao changes
+Every apply run can be reverted, now or later. Reverting only writes values the run itself wrote, and never deletes anything.
+
+1. On the configuration page, open the **Revert Contao changes** card (under the form). It lists the latest runs that changed the new portal, with their date, market, number of verified changes and a status: *Can be reverted*, *Partly reverted (x of y)* or *Reverted*. (Right after a run, the **Revert this run** button in the results does the same.)
+2. Click **Review & revert**. A window lists every change of that run with the **current value → the value it will be set back to**. Untick any change you want to keep.
+3. Enter your portal username and password. Then either:
+   - **Preview (saves nothing):** reads the current values and shows what would be restored and what would be left alone. Use this first if you are unsure.
+   - **Revert selected:** tick the confirmation and click it. Each restore is saved, re-read and checked; a restore that does not verify is rolled back.
+4. Read the result. A change whose record somebody else edited after the run is **left alone** (it would overwrite their edit) and stays available: fix the conflict and revert it later.
+5. Reverted changes are remembered per run, so nothing is restored twice. After a partial revert use **Revert the remaining N** (results page) or the card again for the rest.
+
+Tip: the **Backup** button on a run's results downloads a full copy of every record taken before the agent wrote to it, as an extra restore point.
 
 ---
 

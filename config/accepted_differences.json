@@ -59,6 +59,111 @@
       "title": "Footer Links: 1 label(s) reworded (same link target) — 'Kontoindstillinger' -> 'MY ACCOUNT' (everywhere)",
       "note": "",
       "accepted_at": "2026-12-27T13:35:41"
+    },
+    "form fields|missing|field missing: select 'target page'": {
+      "title": "Field missing: select 'Target page' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:40:06"
+    },
+    "hover state|hover_different|different hover colour on 'marketing/sales'": {
+      "title": "Different hover colour on 'Marketing/Sales' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:40:50"
+    },
+    "buttons & controls|renamed|control labels changed|accessoryinstallationmanualsaccessoryinstallationmanualsaccessoryinstallationmanuals,bluetoothhandsfreesupportbtsupportbluetoothhandsfreesupport,cxucxucxu,eloquamarketingautomationtooleloquaeloquamarketingautomationtool,epssepssepss,mazdacemiwebportalcemimazdacemiwebportal,mmdssoftwaredownloadmmdsmm": {
+      "title": "Control labels changed — 'Accessory Installation Manuals' -> 'Accessory Installation Manuals Accessory Installation Manuals'; 'Bluetooth Hands-Free Support' -> 'BT-Support Bluetooth Hands-Free Support",
+      "note": "",
+      "accepted_at": "2026-12-28T12:41:20"
+    },
+    "footer links|missing|footer links: n item(s) missing|accountsettings,httpsportalmazdaeurcom": {
+      "title": "Footer Links: 2 item(s) missing (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:41:28"
+    },
+    "footer links|renamed|footer links: n item(s) reworded (same link target)|privacystatementdataprotection,publisherinformationpublisher": {
+      "title": "Footer Links: 2 label(s) reworded (same link target) — 'Publisher information' -> 'PUBLISHER'; 'Privacy Statement' -> 'DATA PROTECTION' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:41:32"
+    },
+    "footer links|order_mismatch|footer links: order differs from old (n item(s) out of place)|oldprivacystatementnewtermsofuse,oldtermsofusenewprivacystatement": {
+      "title": "Footer Links: order differs from Old (1 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:41:35"
+    },
+    "hover state|hover_different|different hover colour on 'general'": {
+      "title": "Different hover colour on 'General' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:41:52"
+    },
+    "form fields|missing|field missing: select 'sort by'": {
+      "title": "Field missing: select 'Sort by' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:43:17"
+    },
+    "hover state|hover_different|different hover colour on 'home'": {
+      "title": "Different hover colour on 'HOME' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:43:24"
+    },
+    "navigation menu|order_mismatch|navigation menu: order differs from old (n item(s) out of place)|oldaccountsettingsnewurgentmessages,oldaftersalesnewinstagram,olddataprotectionnewaftersales,olddepartmentsnewtwitter,oldfacebooknewservice,oldhomenewfacebook,oldinstagramnewtermsofuse,oldlinkedinnewsearch,oldmarketingprnewyoutube,oldpublishernewhome,oldsalesnewlinkedin,oldsearchnewmarketingpr,oldse": {
+      "title": "Navigation Menu: order differs from Old (6 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:43:45"
+    },
+    "buttons & controls|hidden|control hidden: link-button 'account settings'": {
+      "title": "Control hidden: link-button 'Account settings' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:44:11"
+    },
+    "form fields|missing|field missing: text 'search'": {
+      "title": "Field missing: text 'search' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:45:30"
+    },
+    "hover state|hover_different|different hover colour on 'departments'": {
+      "title": "Different hover colour on 'DEPARTMENTS' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:45:37"
+    },
+    "hover state|hover_different|different hover colour on 'terms of use'": {
+      "title": "Different hover colour on 'Terms of use' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:46:01"
+    },
+    "hover state|hover_different|different hover colour on 'data protection'": {
+      "title": "Different hover colour on 'Data protection' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:46:04"
+    },
+    "hover state|hover_different|different hover colour on 'search'": {
+      "title": "Different hover colour on 'Search' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:46:07"
+    },
+    "hover state|hover_different|different hover colour on 'urgent messages'": {
+      "title": "Different hover colour on 'Urgent messages' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:46:10"
+    },
+    "footer links|renamed|footer links: n item(s) reworded (same link target)|privacystatementdataprotection": {
+      "title": "Footer Links: 1 label(s) reworded (same link target) — 'Privacy Statement' -> 'DATA PROTECTION' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:46:31"
+    },
+    "navigation menu|missing|navigation menu: n item(s) missing|skipnavigation": {
+      "title": "Navigation Menu: 2 item(s) missing (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:47:16"
+    },
+    "buttons & controls|missing|control present in old: button 'box view'": {
+      "title": "Missing on New portal: button 'Box view' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T12:47:32"
+    },
+    "content links|missing|content links: n item(s) missing|2,3,4,5,6,7,aftersalesbalancescorecardnovember": {
+      "title": "Content Links: 7 item(s) missing (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T14:33:16"
     }
   }
 }

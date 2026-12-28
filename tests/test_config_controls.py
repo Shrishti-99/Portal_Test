@@ -6,7 +6,7 @@ import pytest
 from contao_config import parameters, plan
 from contao_config.public_check import compare_public, footer_texts, internal_links, social_hosts, suffix_problems
 from contao_config.sync import ConfigSync, SyncSettings
-from contao_config.undo import ConfigUndo, undo_state
+from contao_config.undo import ConfigUndo, list_revertable, undo_state
 from test_config_sections_sync import by_id, standard_sites
 from test_config_sync import standard
 from test_contao_config import FakeDriver, aio
@@ -123,11 +123,11 @@ def run_applied(tmp, **kw):
     return old, new, report
 
 
-def undo_for(new, tmp):
+def undo_for(new, tmp, **kw):
     async def factory(label, _url):
         return FakeDriver(new)
 
-    return ConfigUndo(UNDO_SRC, "user", "pw", settings=SyncSettings(headless=True), runs_dir=tmp, driver_factory=factory)
+    return ConfigUndo(UNDO_SRC, "user", "pw", settings=SyncSettings(headless=True), runs_dir=tmp, driver_factory=factory, **kw)
 
 
 def test_undo_restores_every_applied_value_and_only_once(tmp_path):
@@ -139,9 +139,59 @@ def test_undo_restores_every_applied_value_and_only_once(tmp_path):
     assert undo_report["kind"] == "configuration-undo" and undo_report["tiles"]["applied"] >= 3 and undo_report["tiles"]["problems"] == 0
     assert "restored and verified" in undo_report["verdict"]
     state = undo_state(tmp_path, UNDO_SRC)
-    assert not state["undoable"] and "Already undone" in state["reason"]
+    assert not state["undoable"] and "Already reverted" in state["reason"] and state["steps"] == 0 and state["restored"] == state["total"]
     with pytest.raises(ValueError):
         undo_for(new, tmp_path)
+
+
+def test_a_revert_can_be_limited_to_the_chosen_changes_and_finished_later(tmp_path):
+    old, new, report = run_applied(tmp_path)
+    state = undo_state(tmp_path, UNDO_SRC)
+    assert state["total"] >= 3 and all(c["fields"] and not c["restored"] for c in state["changes"])
+    desc = next(c for c in state["changes"] if any(f["name"] == "description" for f in c["fields"]))
+    aio(undo_for(new, tmp_path, steps=[desc["step"]]).run())
+    rec = new.records[("page", None, 102)]
+    assert rec["description"]["value"] == "" and rec["searchable"]["value"] == "yes"       # only the chosen change was reverted
+    mid = undo_state(tmp_path, UNDO_SRC)
+    assert mid["undoable"] and mid["restored"] == 1 and mid["steps"] == state["total"] - 1
+    assert [c["restored"] for c in mid["changes"] if c["step"] == desc["step"]] == [True]
+    with pytest.raises(ValueError):
+        undo_for(new, tmp_path, steps=[desc["step"]])                                        # already reverted
+    with pytest.raises(ValueError):
+        undo_for(new, tmp_path, steps=[])
+    aio(undo_for(new, tmp_path).run())                                                      # the rest, later
+    assert new.records[("page", None, 102)]["searchable"]["value"] == "" and not undo_state(tmp_path, UNDO_SRC)["undoable"]
+
+
+def test_a_preview_shows_what_would_be_restored_and_saves_nothing(tmp_path):
+    old, new, report = run_applied(tmp_path)
+    saves = new.saves
+    preview = aio(undo_for(new, tmp_path, dry_run=True).run())
+    assert new.saves == saves and new.records[("page", None, 102)]["description"]["value"] == "Reach us"
+    assert preview["kind"] == "configuration-undo" and preview["preview"] is True and preview["verdict"].startswith("PREVIEW")
+    assert preview["tiles"]["planned"] >= 3 and preview["tiles"]["applied"] == 0
+    assert "plan" not in preview and not (tmp_path / preview["run_id"] / "plan.json").exists()
+    state = undo_state(tmp_path, UNDO_SRC)
+    assert state["undoable"] and state["restored"] == 0                                      # a preview reverts nothing
+
+
+def test_a_change_left_alone_stays_available_for_a_later_revert(tmp_path):
+    old, new, report = run_applied(tmp_path)
+    new.records[("page", None, 102)]["description"]["value"] = "a colleague edited this afterwards"
+    aio(undo_for(new, tmp_path).run())
+    state = undo_state(tmp_path, UNDO_SRC)
+    assert state["undoable"] and state["steps"] == 1 and state["restored"] == state["total"] - 1
+
+
+def test_runs_that_changed_something_are_listed_with_what_is_left_to_revert(tmp_path):
+    old, new, report = run_applied(tmp_path)
+    aio(mk(old, new, "PLAN", tmp_path, PLAN_ID).run())
+    listed = list_revertable(tmp_path)
+    assert [r["run_id"] for r in listed] == [UNDO_SRC]                                       # the plan-only run changed nothing
+    assert listed[0]["undoable"] and listed[0]["applied"] >= 3 and listed[0]["left"] == listed[0]["applied"] and listed[0]["market"] == "mme"
+    aio(undo_for(new, tmp_path).run())
+    after = list_revertable(tmp_path)[0]
+    assert not after["undoable"] and after["left"] == 0 and after["restored"] == after["applied"] and after["undone_at"]
 
 
 def test_undo_leaves_records_edited_since_the_run_alone(tmp_path):

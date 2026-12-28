@@ -140,6 +140,8 @@ def _spec(plan: Dict[str, Any]):
 
 
 class ConfigSync:
+    _builds_plan = True   # a plan-only run saves a fingerprinted plan for review (a revert preview does not)
+
     def __init__(
         self, old_portal_url: str, new_portal_url: str, username: str, password: str,
         settings: Optional[SyncSettings] = None, reporter: Optional[ProgressReporter] = None, run_id: Optional[str] = None,
@@ -1113,7 +1115,7 @@ class ConfigSync:
         }
         self.run_path.mkdir(parents=True, exist_ok=True)
         (self.run_path / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-        if self.mode == "PLAN":
+        if self.mode == "PLAN" and self._builds_plan:
             plan = plan_store.build_plan({"run_id": self.run_id, "mode": "PLAN", "operator": self.operator, "market": self.market,
                                           "old_portal_url": self.old_portal_url, "new_portal_url": self.new_portal_url,
                                           "sections": self.settings.sections}, self._final_changes, self._questions)

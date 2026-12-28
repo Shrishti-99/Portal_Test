@@ -16,7 +16,7 @@ from contao_config.export import report_to_csv, report_to_html
 from contao_config.runner import CONFIG_RUNS_DIR
 from contao_config.sections import DEFAULT_SECTIONS
 from contao_config.sync import ConfigSync, SyncSettings
-from contao_config.undo import ConfigUndo, undo_state
+from contao_config.undo import ConfigUndo, list_revertable, undo_state
 from core.progress import ProgressReporter
 from core.security import validate_portal_url
 
@@ -52,7 +52,9 @@ class ConfigJobRequest(BaseModel):
 class UndoRequest(BaseModel):
     username: str
     password: SecretStr
-    confirm: Literal[True]
+    confirm: bool = False                  # required for a real revert; a preview changes nothing
+    dry_run: bool = False                  # preview: read the current values and show what would be restored
+    steps: Optional[List[str]] = None      # revert only these changes (default: everything not yet reverted)
     headless: bool = False
     slow_mo_ms: int = Field(250, ge=0, le=2000)
     ignore_tls_errors: bool = False
@@ -190,7 +192,12 @@ def build_router(jobs, base_dir: Path, runs_dir: Path = CONFIG_RUNS_DIR, decisio
             raise HTTPException(status_code=400 if "different person" in error or "name" in error else 404, detail=error)
         return approval
 
-    # ---------------------------------------------------------------- undo and backup
+    # ---------------------------------------------------------------- revert and backup
+    @router.get("/api/config/revertable")
+    async def revertable(limit: int = 10):
+        """The latest runs that changed the new Contao, with what can still be reverted."""
+        return list_revertable(runs_dir, max(1, min(limit, 30)))
+
     @router.get("/api/config/runs/{run_id}/undo")
     async def undo_info(run_id: str):
         return undo_state(runs_dir, run_id)
@@ -199,12 +206,14 @@ def build_router(jobs, base_dir: Path, runs_dir: Path = CONFIG_RUNS_DIR, decisio
     async def undo(run_id: str, req: UndoRequest):
         if not req.username.strip() or not req.password.get_secret_value():
             raise HTTPException(status_code=400, detail="Username and password are required")
+        if not req.dry_run and not req.confirm:
+            raise HTTPException(status_code=400, detail="Confirm the revert (or run a preview, which changes nothing).")
         settings = SyncSettings(mode="APPLY_AUTO", headless=req.headless, slow_mo_ms=req.slow_mo_ms,
                                 ignore_tls_errors=req.ignore_tls_errors, allow_privileged_account=req.allow_privileged_account)
         try:
             reporter = ProgressReporter(echo=True)
             job_obj = ConfigUndo(run_id, req.username.strip(), req.password.get_secret_value(), settings=settings,
-                                 reporter=reporter, runs_dir=runs_dir)
+                                 reporter=reporter, runs_dir=runs_dir, steps=req.steps, dry_run=req.dry_run)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
         job = jobs.start(job_obj, reporter)
