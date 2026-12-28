@@ -164,6 +164,206 @@
       "title": "Content Links: 7 item(s) missing (everywhere)",
       "note": "",
       "accepted_at": "2026-12-28T14:33:16"
+    },
+    "navigation menu|order_mismatch|navigation menu: order differs from old (n item(s) out of place)|oldaccountsettingsnewurgentmessages,oldaftersalesnewinstagram,oldapplicationsnewaccountsettings,olddataprotectionnewdepartments,olddepartmentsnewtwitter,oldfacebooknewsales,oldhomenewfacebook,oldinstagramnewtermsofuse,oldlinkedinnewsearch,oldmarketingprnewyoutube,oldsalesnewlinkedin,oldsearchnewafte": {
+      "title": "Navigation Menu: order differs from Old (6 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:34:09"
+    },
+    "buttons & controls|missing|control present in old: button 'list view'": {
+      "title": "Missing on New portal: button 'List view' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:37:59"
+    },
+    "buttons & controls|missing|control present in old: label 'all'": {
+      "title": "Missing on New portal: label 'All' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:39:12"
+    },
+    "buttons & controls|missing|control present in old: link-button 'erase'": {
+      "title": "Missing on New portal: link-button 'Erase' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:39:56"
+    },
+    "buttons & controls|missing|control present in old: link-button 'rename'": {
+      "title": "Missing on New portal: link-button 'Rename' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:40:02"
+    },
+    "navigation menu|order_mismatch|navigation menu: order differs from old (n item(s) out of place)|oldaccountsettingsnewurgentmessages,oldaftersalesnewtwitter,oldapplicationsnewlinkedin,olddataprotectionnewmarketingpr,olddepartmentsnewfacebook,oldfacebooknewservice,oldinstagramnewtermsofuse,oldlinkedinnewsearch,oldmarketingprnewinstagram,oldpublishernewdepartments,oldsalesnewyoutube,oldsearchnews": {
+      "title": "Navigation Menu: order differs from Old (6 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:40:36"
+    },
+    "content links|missing|content links: n item(s) missing|2,3,4,5,6,7,aftersalesbalancescorecardnovember,salesbalancescorecardnovember": {
+      "title": "Content Links: 8 item(s) missing (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:40:40"
+    },
+    "buttons & controls|renamed|control labels changed|aftersalesbalancescorecardnovemberaftersalesbalancescorecardseptember,applicationsrecentapplications,marketingprmarketing,renamename,salesbalancescorecardnovembersalesbalancescorecardseptember,stocklist21122026stocklist23112026": {
+      "title": "Control labels changed — 'Marketing/PR' -> 'Marketing'; 'APPLICATIONS' -> 'Recent applications'; 'Sales Balance Score Card - November' -> 'SALES BALANCE SCORE CARD - SEPTEMBER' (+3 more) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:40:43"
+    },
+    "content links|order_mismatch|content links: order differs from old (n item(s) out of place)|oldaftersalesbalancescorecardseptembernewsalesbalancescorecardseptember,oldcx6equickstartguidenewaftersalesbalancescorecardseptember,oldmazda271fleetprogrammenewretailstocklist07122026,oldmazda6equickstartguidenewcx6equickstartguide,oldmazdacx5googlegeminiaiassistantnewstocklist23112026,oldretailsto": {
+      "title": "Content Links: order differs from Old (2 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:40:48"
+    },
+    "buttons & controls|renamed|control labels changed|2departments,aftersalesbalancescorecardnovemberaftersalesbalancescorecardseptember,applicationsrecentapplications,salesbalancescorecardnovembersalesbalancescorecardseptember,stocklist21122026stocklist23112026": {
+      "title": "Control labels changed — 'APPLICATIONS' -> 'Recent applications'; 'Sales Balance Score Card - November' -> 'SALES BALANCE SCORE CARD - SEPTEMBER'; 'Aftersales Balance Scorecard - November' -> 'AFTERSA",
+      "note": "",
+      "accepted_at": "2026-12-28T15:41:01"
+    },
+    "navigation menu|order_mismatch|navigation menu: order differs from old (n item(s) out of place)|oldaccountsettingsnewurgentmessages,oldaftersalesnewtwitter,oldapplicationsnewlinkedin,olddataprotectionnewmarketingpr,oldfacebooknewservice,oldhomenewfacebook,oldinstagramnewtermsofuse,oldlinkedinnewsearch,oldmarketingprnewinstagram,oldpublishernewhome,oldsalesnewyoutube,oldsearchnewsales,oldservic": {
+      "title": "Navigation Menu: order differs from Old (6 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:41:38"
+    },
+    "layout / position|layout|page title (h1): left-aligned on old, center-aligned on new": {
+      "title": "Page title (H1): left-aligned on Old, center-aligned on New (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:42:08"
+    },
+    "navigation menu|order_mismatch|navigation menu: order differs from old (n item(s) out of place)|oldaccountsettingsnewurgentmessages,oldapplicationsnewlinkedin,olddataprotectionnewmarketingpr,olddepartmentsnewtwitter,oldfacebooknewservice,oldhomenewfacebook,oldinstagramnewtermsofuse,oldlinkedinnewsearch,oldmarketingprnewinstagram,oldpublishernewhome,oldsalesnewyoutube,oldsearchnewsales,oldservi": {
+      "title": "Navigation Menu: order differs from Old (6 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:42:15"
+    },
+    "hover state|hover_missing|no hover effect on 'august aftersales balance scorecard'": {
+      "title": "No hover effect on 'August Aftersales Balance Scorecard' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:03"
+    },
+    "hover state|hover_missing|no hover effect on 'departments'": {
+      "title": "No hover effect on 'Departments' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:14"
+    },
+    "hover state|hover_missing|no hover effect on 'cx-60 customer email updates'": {
+      "title": "No hover effect on 'CX-60 Customer Email Updates' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:27"
+    },
+    "hover state|hover_missing|no hover effect on '231 marketing forum'": {
+      "title": "No hover effect on '231 Marketing Forum' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:31"
+    },
+    "hover state|hover_missing|no hover effect on 'empco directive'": {
+      "title": "No hover effect on 'EmpCo Directive' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:34"
+    },
+    "hover state|hover_missing|no hover effect on 'new dealer websites'": {
+      "title": "No hover effect on 'New Dealer Websites' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:37"
+    },
+    "navigation menu|order_mismatch|navigation menu: order differs from old (n item(s) out of place)|oldaccountsettingsnewurgentmessages,oldaftersalesnewinstagram,oldapplicationsnewlinkedin,olddataprotectionnewaftersales,olddepartmentsnewtwitter,oldfacebooknewservice,oldhomenewfacebook,oldinstagramnewtermsofuse,oldlinkedinnewsearch,oldpublishernewhome,oldsalesnewyoutube,oldsearchnewsales,oldservice": {
+      "title": "Navigation Menu: order differs from Old (6 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:44"
+    },
+    "content links|order_mismatch|content links: order differs from old (n item(s) out of place)|oldcx6equickstartguidenewsalesbalancescorecardseptember,oldmazda271fleetprogrammenewretailstocklist07122026,oldmazda6equickstartguidenewcx6equickstartguide,oldmazdacx5googlegeminiaiassistantnewstocklist23112026,oldretailstocklist06102026newmazda6equickstartguide,oldsalesbalancescorecardseptembernewm": {
+      "title": "Content Links: order differs from Old (2 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:43:52"
+    },
+    "buttons & controls|hidden|control hidden: input 'search'": {
+      "title": "Control hidden: input 'Search' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T15:45:09"
+    },
+    "buttons & controls|renamed|control labels changed|accessoryinstallationmanualsaccessoryinstallationmanualsaccessoryinstallationmanuals,cxucxucxu,eloquamarketingautomationtooleloquaeloquamarketingautomationtool,fzgdatenpqiepssepssepss,mazdacemiinternetportalcemimazdacemiwebportal,productinformationsystempimproductinformationsystem,registrierungvcmse": {
+      "title": "Control labels changed — 'Suche' -> 'Suchen'; 'Accessory Installation Manuals' -> 'Accessory Installation Manuals Accessory Installation Manuals'; 'Mazda CEMI Internet-Portal' -> 'CEMI Mazda CEMI Web ",
+      "note": "",
+      "accepted_at": "2026-12-28T16:22:59"
+    },
+    "navigation menu|order_mismatch|navigation menu: order differs from old (n item(s) out of place)|oldb2businessnewmarketingpresse,oldbereichenewyoutube,olddatenschutznewkontakt,oldersatzteilezubehörnewpinterest,oldfacebooknewdatenschutz,oldfinanznewkontoeinstellungen,oldhomenewfacebook,oldimpressumnewteamnews,olditnewhome,oldkontaktnewverkauf,oldkontoeinstellungennewsitemap,oldkundendienstnewber": {
+      "title": "Navigation Menu: order differs from Old (4 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:23:14"
+    },
+    "content links|renamed|content links: n item(s) reworded (same link target)|umschaltenauflistenansichtkachelansicht": {
+      "title": "Content Links: 1 label(s) reworded (same link target) — 'Umschalten auf Listenansicht' -> 'Kachelansicht' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:33:16"
+    },
+    "footer links|renamed|footer links: n item(s) reworded (same link target)|herausgeberinformationenimpressum,kontoeinstellungenmeinaccount": {
+      "title": "Footer Links: 2 label(s) reworded (same link target) — 'Herausgeber Informationen' -> 'IMPRESSUM'; 'Konto-Einstellungen' -> 'MEIN ACCOUNT' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:33:22"
+    },
+    "footer links|order_mismatch|footer links: order differs from old (n item(s) out of place)|olddatenschutznewnutzungsbedingungen,oldnutzungsbedingungennewdatenschutz": {
+      "title": "Footer Links: order differs from Old (1 item(s) out of place) (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:33:27"
+    },
+    "hover state|hover_different|different hover colour on 'allgemein'": {
+      "title": "Different hover colour on 'Allgemein' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:33:42"
+    },
+    "buttons & controls|renamed|control labels changed|suchesuchen": {
+      "title": "Control labels changed — 'Suche' -> 'Suchen' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:40:31"
+    },
+    "navigation menu|missing|navigation menu: n item(s) missing|mazdaofficialwebsite,navigationüberspringen": {
+      "title": "Navigation Menu: 3 item(s) missing (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:40:59"
+    },
+    "hover state|hover_different|different hover colour on 'kontakt'": {
+      "title": "Different hover colour on 'Kontakt' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:06"
+    },
+    "hover state|hover_different|different hover colour on 'newsletter'": {
+      "title": "Different hover colour on 'Newsletter' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:09"
+    },
+    "hover state|hover_different|different hover colour on 'nutzungsbedingungen'": {
+      "title": "Different hover colour on 'Nutzungsbedingungen' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:12"
+    },
+    "hover state|hover_different|different hover colour on 'datenschutz'": {
+      "title": "Different hover colour on 'Datenschutz' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:15"
+    },
+    "hover state|hover_different|different hover colour on 'suche'": {
+      "title": "Different hover colour on 'Suche' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:18"
+    },
+    "hover state|hover_different|different hover colour on 'wichtige nachrichten'": {
+      "title": "Different hover colour on 'Wichtige Nachrichten' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:21"
+    },
+    "hover state|hover_different|different hover colour on 'bereiche'": {
+      "title": "Different hover colour on 'BEREICHE' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:30"
+    },
+    "hover state|hover_different|different hover colour on 'team news'": {
+      "title": "Different hover colour on 'TEAM NEWS' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:41:34"
+    },
+    "content links|renamed|content links: n item(s) reworded (same link target)|httpsportalmazdaeurcommagkontakthtmlhttps": {
+      "title": "Content Links: 1 label(s) reworded (same link target) — 'https://portal.mazdaeur.com/mag/kontakt.html' -> 'https://' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:46:39"
+    },
+    "buttons & controls|missing|control present in old: link-button 'mazda official website'": {
+      "title": "Missing on New portal: link-button 'Mazda Official Website' (everywhere)",
+      "note": "",
+      "accepted_at": "2026-12-28T16:48:14"
     }
   }
 }
