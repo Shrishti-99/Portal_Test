@@ -1019,13 +1019,32 @@ function hiddenMarks(pe) {
 }
 const visibleMarks = (pe, side) => { const h = hiddenMarks(pe); return (pe['marks_' + side] || []).filter(m => !h.has(side + ':' + m.k)); };
 
+const ITEM_STATUS = new Set(['missing', 'column_missing', 'added', 'renamed', 'hidden_missing', 'order_mismatch']);
+const kindKeyOf = g => ('kind:' + g.area + '|' + g.status).toLowerCase();
+
+// Same rules as the server: marking a whole list issue also covers each of its items (a later scan with a subset stays hidden).
+function coveredKeys() {
+    const cov = new Set(Object.keys(acceptedMap));
+    Object.keys(acceptedMap).forEach(k => {
+        const parts = k.split('|');
+        if (parts.length === 4 && ITEM_STATUS.has(parts[1]) && !k.includes('@@') && !k.includes('##')) {
+            const toks = parts[3].split(',');
+            if (parts[3].length >= 300) toks.pop();   // the key was cut off: the last token may be partial
+            const base = parts.slice(0, 3).join('|');
+            toks.filter(Boolean).forEach(t => cov.add(base + '##' + t));
+        }
+    });
+    return cov;
+}
+
 function applyAccepted() {
     const t = triageData();
     issueByKey = new Map(t.issues.map(g => [g.key, g]));
+    const cov = coveredKeys();
     t.issues.forEach(g => {
-        const whole = g.key in acceptedMap;
-        g.pages.forEach(p => { p.accepted = whole || (p.accept_key in acceptedMap); });
-        (g.item_states || []).forEach(it => { it.accepted = whole || (it.key in acceptedMap); });
+        const whole = cov.has(g.key) || cov.has(kindKeyOf(g));
+        g.pages.forEach(p => { p.accepted = whole || cov.has(p.accept_key); });
+        (g.item_states || []).forEach(it => { it.accepted = whole || cov.has(it.key); });
         const allPages = g.pages.length > 0 && g.pages.every(p => p.accepted);
         const allItems = (g.item_states || []).length > 0 && g.item_states.every(i => i.accepted);
         g.accepted = !!(whole || allPages || allItems);
@@ -1088,10 +1107,22 @@ function markExpectedItem(id, ii) {    // one item of a list difference (e.g. on
     const g = issueById(id); const it = g && g.item_states[ii]; if (!it) return;
     saveExpected([{ key: it.key, title: `${g.title.split(':')[0]}: item "${it.text.slice(0, 80)}" (everywhere)` }], `item "${it.text.slice(0, 50)}"`);
 }
+function markExpectedKind(id) {        // every difference of this kind, in every scan and every country
+    const g = issueById(id); if (!g) return;
+    if (!confirm(`Always treat "${g.bundle}" as expected?\n\nEvery difference of this kind \u2014 including new ones in future scans and in other countries \u2014 will be hidden everywhere and left out of the issue tracker.\nYou can revoke it in the "Expected list".`)) return;
+    saveExpected([{ key: kindKeyOf(g), title: `All "${g.bundle}" (every country, every future scan)` }], `all "${g.bundle.slice(0, 50)}"`);
+}
+function acceptKind(label) {
+    const mine = triageData().issues.filter(i => i.bundle === label);
+    const keys = [...new Set(mine.map(kindKeyOf))];
+    if (!keys.length) return;
+    if (!confirm(`Always treat "${label}" as expected?\n\nThis covers the ${mine.filter(i => !i.accepted).length} issue(s) shown now AND every difference of this kind in future scans and in other countries. They will be hidden everywhere and left out of the issue tracker.\nYou can revoke it in the "Expected list".`)) return;
+    saveExpected(keys.map(k => ({ key: k, title: `All "${label}" (every country, every future scan)` })), `all "${label.slice(0, 50)}"`);
+}
 function acceptBundle(label) {
     const mine = triageData().issues.filter(i => i.bundle === label && !i.accepted);
     if (!mine.length) return;
-    if (!confirm(`Mark ALL ${mine.length} issue(s) in the group "${label}" as expected?\n\nThey will be hidden in this and every future run (you can undo from the "Expected list" button).\nTo hide just one, use the button on that single issue instead.`)) return;
+    if (!confirm(`Mark the ${mine.length} issue(s) now shown in the group "${label}" as expected?\n\nOnly these exact differences are hidden (in this and every future scan). A new difference of the same kind would still appear \u2014 use "Always expect this kind" to cover those too.\nYou can undo it from the "Expected list".`)) return;
     saveExpected(mine.map(i => ({ key: i.key, title: `${i.title} (everywhere)` })), `${mine.length} issue(s) in "${label.slice(0, 40)}"`);
 }
 
@@ -1110,6 +1141,7 @@ function toast(msg, undo, isError) {
 
 // ---- the list of everything marked as expected
 function scopeOf(key) {
+    if (key.startsWith('kind:')) return 'Whole kind, every scan';
     if (key.includes('@@')) return 'Only on ' + key.split('@@')[1];
     if (key.includes('##')) return 'One item';
     return 'Everywhere';
@@ -1184,6 +1216,7 @@ function renderIssues() {
                 <td class="small text-nowrap">
                     ${hasEv ? btn('btn-outline-dark mb-1', `openIssue('${i.id}')`, '<i class="fa-solid fa-image"></i> View image', 'Open only this difference, zoomed, Old vs New') + '<br>' : ''}
                     ${btn('btn-outline-success', `markExpected('${i.id}')`, '<i class="fa-solid fa-check"></i> Expected', openPages.length > 1 ? `Hide this exact difference on all ${openPages.length} pages. Use "expected only here" in the page list to hide it on one page.` : 'Hide this difference in all future runs')}
+                    <div class="mt-1"><a href="#" class="text-success" onclick="markExpectedKind('${i.id}');return false;" title="Hide every difference of this kind, in every scan and every country">always expect this kind</a></div>
                 </td></tr>`;
         }).join('');
         const live = issues.length;
@@ -1197,7 +1230,8 @@ function renderIssues() {
                 <strong>${esc(b.label)}</strong>
                 <span class="text-muted small">${issues.length} issue(s) &middot; ${bundleFindings} raw finding(s) &middot; ${b.site_wide ? 'site-wide' : b.page_count + ' page(s)'}</span>
                 <span class="small text-muted text-truncate" style="max-width:420px">${esc(b.examples.join(', '))}</span>
-                ${live ? `<button class="btn btn-sm btn-outline-secondary ms-auto" onclick="event.preventDefault();event.stopPropagation();acceptBundle('${esc(b.label).replace(/'/g, '&#39;')}')" title="Hides every issue in this group. To hide a single one, use the button on that issue.">Mark all ${live} in group expected</button>` : ''}
+                ${live ? `<span class="ms-auto d-flex gap-1"><button class="btn btn-sm btn-outline-secondary" onclick="event.preventDefault();event.stopPropagation();acceptBundle('${esc(b.label).replace(/'/g, '&#39;')}')" title="Hides the ${live} issue(s) shown now. A new difference of the same kind would still appear.">Mark all ${live} in group expected</button>
+                    <button class="btn btn-sm btn-outline-success" onclick="event.preventDefault();event.stopPropagation();acceptKind('${esc(b.label).replace(/'/g, '&#39;')}')" title="Hides this kind of difference in every scan and every country, including new ones.">Always expect this kind</button></span>` : ''}
             </summary>
             <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>ID</th><th>Severity</th><th>Issue</th><th>Old</th><th>New</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
         </details>`);

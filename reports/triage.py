@@ -105,17 +105,41 @@ def item_key(base: str, status: str, item: str) -> str:
     return f"{base}##{_item_token(status, item)}"
 
 
-def is_accepted(f: Dict[str, Any], accepted: Dict[str, Any]) -> bool:
-    """True when this finding was marked expected: exactly, for its page only, or because every item in it was."""
+def kind_key(area: str, status: str) -> str:
+    """Rule key: every difference of this kind (e.g. all 'Hover colours differ'), in every scan and every market."""
+    return f"kind:{area}|{status}".lower()
+
+
+_ITEM_STATUS_LOWER = {s.lower() for s in ITEM_KEY_STATUS}
+
+
+def covered_keys(accepted: Any) -> set:
+    """Everything the marked-expected entries cover. Marking a whole list issue also covers each of its items, so a later scan
+    whose list is a subset (a few items fixed, or reordered) stays hidden instead of coming back under a new key."""
+    keys = set(accepted or ())
+    for k in list(keys):
+        parts = k.split("|")
+        if len(parts) == 4 and parts[1] in _ITEM_STATUS_LOWER and "@@" not in k and "##" not in k:
+            tokens = parts[3].split(",")
+            if len(parts[3]) >= 300:   # the key was cut off: the last token may be partial
+                tokens = tokens[:-1]
+            base = "|".join(parts[:3])
+            keys.update(f"{base}##{t}" for t in tokens if t)
+    return keys
+
+
+def is_accepted(f: Dict[str, Any], accepted: Any) -> bool:
+    """True when this finding was marked expected: exactly, for its page only, as a whole kind, or because every item in it was."""
     if not accepted:
         return False
+    covered = accepted if isinstance(accepted, (set, frozenset)) else covered_keys(accepted)
     key = f.get("issue_key") or issue_key(f)
-    if key in accepted or page_key(key, f.get("page_new", "")) in accepted:
+    if key in covered or page_key(key, f.get("page_new", "")) in covered or kind_key(f["area"], f["status"]) in covered:
         return True
     items = f.get("items") or []
     if items and f["status"] in ITEM_KEY_STATUS:
         base = base_key(f)
-        return all(item_key(base, f["status"], i) in accepted for i in items)
+        return all(item_key(base, f["status"], i) in covered for i in items)
     return False
 
 
@@ -171,23 +195,25 @@ def build_triage(findings: List[Dict[str, Any]], pages_tested: int, accepted: Op
 
     issues = list(groups.values())
     threshold = max(2, round(0.8 * max(pages_tested, 1)))
+    covered = covered_keys(accepted)
     for g in issues:
         g["page_count"] = len(g["pages"])
         g["finding_count"] = len(g["finding_ids"])
         g["site_wide"] = g["page_count"] >= threshold
-        whole = g["key"] in accepted
+        g["kind_key"] = kind_key(g["area"], g["status"])
+        whole = g["key"] in covered or g["kind_key"] in covered
         for p in g["pages"]:
-            p["accepted"] = whole or p["accept_key"] in accepted
+            p["accepted"] = whole or p["accept_key"] in covered
         g["item_states"] = []
         if g["items"] and g["status"] in ITEM_KEY_STATUS:
             for it in g["items"]:
                 k = item_key(g["base_key"], g["status"], it)
-                g["item_states"].append({"text": it, "key": k, "accepted": whole or k in accepted})
+                g["item_states"].append({"text": it, "key": k, "accepted": whole or k in covered})
         all_pages = bool(g["pages"]) and all(p["accepted"] for p in g["pages"])
         all_items = bool(g["item_states"]) and all(i["accepted"] for i in g["item_states"])
         g["accepted"] = whole or all_pages or all_items
         g["partially_accepted"] = not g["accepted"] and (any(p["accepted"] for p in g["pages"]) or any(i["accepted"] for i in g["item_states"]))
-        note_key = g["key"] if whole else next((p["accept_key"] for p in g["pages"] if p["accepted"]), None)
+        note_key = next((k for k in (g["key"], g["kind_key"]) if k in accepted), None) if whole else next((p["accept_key"] for p in g["pages"] if p["accepted"]), None)
         if g["accepted"] and note_key in accepted:
             g["accepted_note"] = accepted[note_key].get("note", "")
     issues.sort(key=lambda g: (g["accepted"], SEV_RANK.get(g["severity"], 9), 0 if g["class"] == "REGRESSION" else 1, -g["page_count"], g["title"]))

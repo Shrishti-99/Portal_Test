@@ -60,6 +60,7 @@ def main() -> int:
         browser = p.chromium.launch()
         page = browser.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("dialog", lambda d: d.accept())
         page.route("**/api/accepted**", api)
         page.goto(BASE)
         page.evaluate("d => { fullReportData = d; renderReport(d); }", report)
@@ -91,6 +92,26 @@ def main() -> int:
         page.evaluate("k => saveExpected([{ key: k, title: 'A (only on /x)' }], 'A')", report["triage"]["issues"][0]["pages"][0]["accept_key"])
         page.wait_for_timeout(500)
         check("page-only: the issue's other page stays listed", rows("#deepTableBody tr") == 2, rows("#deepTableBody tr"))
+
+        # --- "always expect this kind": also covers a different difference of that kind in a later scan (another country)
+        page.evaluate("ks => revokeKeys(ks)", list(stored))
+        page.wait_for_timeout(500)
+        page.evaluate("acceptKind('Buttons / links missing on the New portal')")
+        page.wait_for_timeout(700)
+        check("kind rule: every issue of that kind is hidden", rows("#issuesBody .issue-row") == 0 and "No issues" in page.inner_text("#issuesBody"))
+        page.evaluate("openAccepted()")
+        page.wait_for_timeout(400)
+        check("kind rule: the Expected list shows one whole-kind entry", rows("#acceptedBody tr") == 1 and "Whole kind" in page.inner_text("#acceptedBody"), page.inner_text("#acceptedBody"))
+        page.evaluate("bootstrap.Modal.getInstance(document.getElementById('acceptedModal')).hide()")
+
+        future_fs = [finding("PAR-101", "/z", "Odjava", "k9")]
+        future = {**report, "run_id": "r2", "deep_parity_findings": future_fs, "triage": build_triage(future_fs, 1),
+                  "defect_register": [{"defect_id": "PAR-101", "severity": "CRITICAL", "title": "t", "expected": "e", "actual": "a",
+                                       "recommended_fix": "f", "new_url": HOST + "/z", "evidence": None}]}
+        page.evaluate("d => { fullReportData = d; renderReport(d); }", future)
+        page.wait_for_timeout(800)
+        check("a later scan: its new difference of that kind never shows in the issues", rows("#issuesBody .issue-row") == 0 and "No issues" in page.inner_text("#issuesBody"))
+        check("a later scan: nor in the findings or the defect register", "No findings" in page.inner_text("#deepTableBody") and "Zero unresolved" in page.inner_text("#defectTableBody"))
         browser.close()
 
     check("no JavaScript errors", not errors, "; ".join(errors))

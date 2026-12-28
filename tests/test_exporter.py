@@ -1,13 +1,14 @@
 import csv
 import io
 import zipfile
+from pathlib import Path
 
 import openpyxl
 import pytest
 from PIL import Image
 
 from reports.exporter import build_csv, build_export, build_rows
-from reports.triage import issue_key
+from reports.triage import issue_key, kind_key
 
 
 def _finding(check="Control present in Old: button 'Print page' (content)", fid="PAR-001", k="e:abc"):
@@ -64,6 +65,14 @@ def test_expected_differences_are_left_out_unless_requested():
     assert [r["ID"] for r in build_rows(rep, {key: {}})] == []
     rows = build_rows(rep, {key: {}}, include_expected=True)
     assert [(r["ID"], r["Status"]) for r in rows] == [("ISS-001", "Expected difference")]
+
+
+def test_a_whole_kind_marked_expected_never_reaches_the_tracker():
+    rep = _report()
+    assert [r["ID"] for r in build_rows(rep, {})] == ["ISS-001"]
+    assert build_rows(rep, {kind_key("Buttons & Controls", "MISSING"): {}}) == []
+    data, _, _ = build_export(rep, Path("."), "csv", False, {kind_key("Buttons & Controls", "MISSING"): {}})
+    assert b"ISS-001" not in data
 
 
 def test_priority_and_type_follow_the_severity_and_kind():

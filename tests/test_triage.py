@@ -58,7 +58,7 @@ def test_renamed_issue_title_keeps_its_scope():
 
 
 # ---------------------------------------------------------------- precise "expected"
-from reports.triage import base_key, is_accepted, item_key, page_key
+from reports.triage import base_key, covered_keys, is_accepted, item_key, kind_key, page_key
 
 
 def order_finding(page, moved):
@@ -113,3 +113,30 @@ def test_expected_applies_to_every_market_and_portal():
     everywhere = {issue_key(hu): {}}
     page_only = {page_key(issue_key(hu), hu["page_new"]): {}}
     assert is_accepted(de, everywhere) and is_accepted(de, page_only)
+
+
+def hover(page, label):
+    return finding(page, f"Different hover colour on '{label}' (header)", "Hover State", "HOVER_DIFFERENT", "LOW")
+
+
+def test_a_whole_kind_can_be_marked_expected_for_every_future_scan_and_market():
+    rule = {kind_key("Hover State", "HOVER_DIFFERENT"): {}}
+    fs = [hover("https://dk.portal.mazdaeur.com/a", "AFDELING"), hover("https://hu.portal.mazdaeur.com/b", "OSZTALY")]   # other country, other wording
+    other = finding("https://dk.portal.mazdaeur.com/a", "Control present in Old: link-button 'Logout' (header)")
+    t = build_triage(fs + [other], 2, rule)
+    assert [i["accepted"] for i in t["issues"] if i["area"] == "Hover State"] == [True, True]
+    assert [i["accepted"] for i in t["issues"] if i["area"] == "Buttons & Controls"] == [False]
+    assert t["issues"][0]["kind_key"] and all(is_accepted(f, rule) for f in fs) and not is_accepted(other, rule)
+
+
+def test_marking_a_list_issue_covers_a_later_scan_whose_list_is_smaller_but_not_one_with_new_items():
+    first = finding("https://n/a", "Hidden menu items of Old not found on New", "Navigation Menu", "HIDDEN_MISSING", items=["Home", "Apps", "News"])
+    accepted = {issue_key(first): {"title": "x"}}
+    subset = finding("https://n/b", "Hidden menu items of Old not found on New", "Navigation Menu", "HIDDEN_MISSING", items=["Home", "News"])
+    assert issue_key(subset) != issue_key(first) and is_accepted(subset, accepted)                      # fixed items do not bring it back
+    assert build_triage([subset], 1, accepted)["issues"][0]["accepted"]
+    grown = finding("https://n/c", "Hidden menu items of Old not found on New", "Navigation Menu", "HIDDEN_MISSING", items=["Home", "Apps", "Brand new"])
+    issue = build_triage([grown], 1, accepted)["issues"][0]
+    assert not is_accepted(grown, accepted) and not issue["accepted"]
+    assert [i["accepted"] for i in issue["item_states"]] == [True, True, False]                          # only the new item stays visible
+    assert covered_keys({"a|b|c": {}}) == {"a|b|c"}                                                      # ordinary keys add nothing

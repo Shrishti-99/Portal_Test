@@ -81,11 +81,12 @@ After `git pull`, run step 2 again if `requirements.txt` changed, then restart t
 ### 2.4 Mark a difference as expected
 Use this for deliberate changes (for example a redesign) so they stop appearing.
 
-- **Expected** on an issue: hides that exact difference on **all pages, all portals and all countries**, in this run and every later run.
+- **Expected** on an issue: hides that exact difference on **all pages, all portals and all countries**, in this run and every later run. If it is a list issue (missing menu items, footer links, hidden elements...), each item of the list is covered too, so a later scan whose list is shorter (some items were fixed) stays hidden; only a genuinely new item shows up, and only that item.
+- **always expect this kind** (link under the button) or **Always expect this kind** (group header): hides every difference of that kind, including **new ones in future scans and in other countries** where the wording is different (for example every "Hover colours differ", whatever the menu text). Use this for design decisions that apply everywhere.
+- **Mark all N in group expected** hides only the N issues shown now; a new difference of the same kind would still appear later. It asks for confirmation.
 - **expected only here** (page list) hides it on one page only. The small **expected** link next to one list item hides just that item.
-- **Mark all in group expected** is a separate button and asks for confirmation.
 - A toast offers **Undo** right after marking.
-- Marked items **disappear** from the Issues, All raw findings, Defect Register and screenshot views. They are shown **only** in the **Expected list** button (top right of the Issues tab), where you can **Revoke** them.
+- Marked items **never appear** in the Issues, All raw findings, Defect Register, screenshot views, the readiness gate or any export (Excel, CSV, web page, ZIP) of this or any later scan. They are shown **only** in the **Expected list** button (top right of the Issues tab), where you can **Revoke** them (a whole-kind rule is listed as *Whole kind, every scan*).
 - The list is stored in `config/accepted_differences.json`. Commit it to share the decisions with the team.
 
 ### 2.5 Export for the project manager
