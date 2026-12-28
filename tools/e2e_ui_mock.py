@@ -77,6 +77,22 @@ async def main(out, shot):
         await page.fill("#password", "pw")
         await page.evaluate("document.getElementById('watch_live').checked = false; document.getElementById('ignore_tls_errors').checked = true; document.getElementById('slow_mo_ms').value = 0;")
 
+        # --- check access only: sign-in and read access, nothing compared or written
+        await page.select_option("#mode", "CHECK")
+        check("check mode: confirmations hidden, button says 'Check access'",
+              not await page.is_visible("#envBox") and "Check access" in await page.inner_text("#btnStartText"))
+        derived = await page.inner_text("#derivedBackends")
+        check("the Contao addresses that will be opened are shown", derived.count("/contao") == 2, derived[:160])
+        await page.fill("#password", "pw")
+        await page.click("#btnStart")
+        await page.wait_for_selector("#resultsSection", state="visible", timeout=120000)
+        banner = await page.inner_text("#verdictBanner")
+        check("check access: ACCESS OK and nothing written", "ACCESS OK" in banner and new_state["saves"] == 0 and old_state["saves"] == 0, banner[:140])
+        body = await page.inner_text("#itemsBody")
+        check("check access lists both backends and no comparison items", "NEW Contao backend" in body and "OLD Contao backend" in body and "Page tree" not in body)
+        check("check access shows no apply controls or plan review",
+              await page.locator("#planReviewBox button").count() == 0 and "Backup" not in await page.inner_text("#controlsBox"))
+
         # --- applying is gated
         await page.select_option("#mode", "APPLY_AUTO")
         for expect, setup in (("Confirm that the New Portal", None), ("backup", "confirm_environment"), ("approved plan", "confirm_backup")):

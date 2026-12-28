@@ -26,11 +26,15 @@ ERROR_SELECTORS = '.alert, .error, .error-message, #error-message, [role="alert"
 
 class AuthManager:
     def __init__(self, username: str, password: str, mfa_timeout_seconds: int = 60,
-                 interactive: bool = False, log: Optional[Callable[[str], None]] = None):
+                 interactive: bool = False, log: Optional[Callable[[str], None]] = None,
+                 allow_target_login_form: bool = False):
         self.username = username
         self.password = password
         self.mfa_timeout_seconds = mfa_timeout_seconds
         self.interactive = interactive  # True when a human can see the browser window
+        # True when the target site shows its own login form after SSO (e.g. the Contao backend): being back on the
+        # target host is then enough, the caller signs in to that form itself.
+        self.allow_target_login_form = allow_target_login_form
         self._log = log or (lambda m: None)
 
     # ---------- helpers ----------
@@ -52,7 +56,7 @@ class AuthManager:
         try:
             if urlparse(page.url).hostname != target_host:
                 return False
-            return not await self._login_form_visible(page)
+            return self.allow_target_login_form or not await self._login_form_visible(page)
         except Exception:
             return False
 

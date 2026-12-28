@@ -19,7 +19,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -44,7 +44,7 @@ def make_cert(folder: Path):
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
             .not_valid_after(now + datetime.timedelta(days=2))
-            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1")), x509.DNSName("localhost")]), critical=False)
             .sign(key, hashes.SHA256()))
     (folder / "c.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     (folder / "k.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
@@ -52,7 +52,8 @@ def make_cert(folder: Path):
     return folder / "c.pem", folder / "k.pem"
 
 
-def mock_state(new: bool, expire_at: int = 0):
+def mock_state(new: bool, expire_at: int = 0, sso: str = "", prefix: str = ""):
+    """sso: '' = Contao's own login form only; 'direct' = the SSO sign-in grants the backend; 'form' = SSO first, then Contao's form."""
     def pg(label, kind="regular", suffix="", desc="", alias=None):
         fields = {"type": kind, "urlSuffix": suffix, "language": "en", "description": desc,
                   "alias": label.lower().replace(" ", "-") if alias is None else alias, "published": "" if new else "1"}
@@ -76,7 +77,8 @@ def mock_state(new: bool, expire_at: int = 0):
                    13: ("Footer Column 1", {"pages": "2", "orderPages": "2"})}
         urgent = ["u1", "u2", "u3", "u4"]
     return {"pages": pages, "modules": modules, "articles": {31: ("Home article", {"inColumn": "header"})}, "urgent": urgent,
-            "saves": 0, "gets": 0, "expire_at": expire_at, "valid": True, "expired": 0, "new": new}
+            "saves": 0, "gets": 0, "expire_at": expire_at, "valid": True, "expired": 0, "new": new,
+            "sso": sso, "prefix": prefix, "sso_url": "", "sso_valid": True, "sso_redirects": 0, "form_logins": 0}
 
 
 def widget(name, value):
@@ -113,9 +115,24 @@ def make_handler(state):
         def _authed(self):
             return "sid=ok" in (self.headers.get("Cookie") or "") and state["valid"]
 
+        def _sso_session(self):
+            return "sso=ok" in (self.headers.get("Cookie") or "") and state["sso_valid"]
+
+        def _path(self, raw):
+            p = state["prefix"]
+            return raw[len(p):] or "/" if p and raw.startswith(p) else raw
+
         def _login(self, error=""):
             self._send('<html><body><form method="post" action=""><input name="username"><input type="password" name="password">'
                        f'<button type="submit">Login</button></form>{error}</body></html>')
+
+        def _need_login(self):
+            """Not signed in to the backend: the SSO sign-in first (when the backend sits behind it), else Contao's own form."""
+            if state["sso"] and not self._sso_session():
+                state["sso_redirects"] += 1
+                back = f"https://{self.headers.get('Host')}{self.path}"
+                return self._send("", 302, {"Location": f"{state['sso_url']}/login?return={quote(back, safe='')}"})
+            return self._login()
 
         def _record(self, q):
             do, table, rid = q.get("do", [""])[0], q.get("table", [""])[0], int(q.get("id", ["0"])[0] or 0)
@@ -142,14 +159,25 @@ def make_handler(state):
 
         def do_GET(self):
             u = urlparse(self.path)
-            if not u.path.startswith("/contao"):
+            path = self._path(u.path)
+            if path == "/sso-callback":      # the portal's SSO callback: the SSO sign-in succeeded
+                state["valid"] = state["sso_valid"] = True
+                cookies = ["sso=ok; Path=/"] + (["sid=ok; Path=/"] if state["sso"] == "direct" else [])
+                self.send_response(302)
+                for c in cookies:
+                    self.send_header("Set-Cookie", c)
+                self.send_header("Location", state["prefix"] + parse_qs(u.query).get("to", ["/contao"])[0])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if not path.startswith("/contao"):
                 return self._public()
             if not self._authed():
-                return self._login()
+                return self._need_login()
             state["gets"] += 1
             if state["expire_at"] and state["gets"] == state["expire_at"]:      # one-time server-side session expiry
-                state["valid"], state["expired"] = False, state["expired"] + 1
-                return self._login()
+                state["valid"], state["sso_valid"], state["expired"] = False, False, state["expired"] + 1
+                return self._need_login()
             q = parse_qs(u.query)
             do, table = q.get("do", [""])[0], q.get("table", [""])[0]
             if not do:
@@ -195,7 +223,8 @@ def make_handler(state):
             if not self._authed():
                 if body.get("username") == ["admin"] and body.get("password") == ["pw"]:
                     state["valid"] = True
-                    return self._send("", 303, {"Set-Cookie": "sid=ok; Path=/", "Location": "/contao"})
+                    state["form_logins"] += 1
+                    return self._send("", 303, {"Set-Cookie": "sid=ok; Path=/", "Location": state["prefix"] + "/contao"})
                 return self._login("<p class='tl_error'>Login failed</p>")
             rec = self._record(q)
             if not rec or "save" not in body:
@@ -220,6 +249,53 @@ def serve(state, certs):
     return srv
 
 
+def serve_sso(certs, prefixes):
+    """A stand-in for the Mazda SSO: a separate host (localhost vs 127.0.0.1), username + password form, then back to the portal's callback.
+    `prefixes` maps a portal origin to the path prefix of its callback (old portals live under /xxxx)."""
+    seen = {"logins": 0, "failures": 0}
+
+    class S(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _page(self, back, error=""):
+            data = ('<html><head><title>Sign in</title></head><body><h1>Mazda SSO</h1>'
+                    f'<form method="post" action="/login?return={quote(back, safe="")}">'
+                    '<input type="text" name="username" autocomplete="username"><input type="password" name="password">'
+                    f'<button type="submit">Log in</button></form>{error}</body></html>').encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._page(unquote(parse_qs(urlparse(self.path).query).get("return", [""])[0]))
+
+        def do_POST(self):
+            body = parse_qs(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode(), keep_blank_values=True)
+            back = unquote(parse_qs(urlparse(self.path).query).get("return", [""])[0])
+            if body.get("username") != ["admin"] or body.get("password") != ["pw"]:
+                seen["failures"] += 1
+                return self._page(back, '<div class="error">Wrong username or password</div>')
+            seen["logins"] += 1
+            target = urlparse(back)
+            origin = f"{target.scheme}://{target.netloc}"
+            prefix = prefixes.get(origin, "")
+            self.send_response(302)
+            self.send_header("Location", f"{origin}{prefix}/sso-callback?to=" + quote(target.path[len(prefix):] if prefix and target.path.startswith(prefix) else target.path, safe="/"))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), S)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(*certs)
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.seen = seen
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
 async def run_with_answers(sync, answers):
     """Runs the sync, answering each question as it appears."""
     task = asyncio.create_task(sync.run())
@@ -235,7 +311,45 @@ async def run_with_answers(sync, answers):
     return seen, task.result()
 
 
-async def main(out, mode, expire):
+async def sso_extras(certs, tmp, check, log):
+    """'Check access only' and a wrong password against SSO-protected mock backends (old under /mmdk, SSO first then Contao's form on the new one)."""
+    old_state, new_state = mock_state(False, sso="direct", prefix="/mmdk"), mock_state(True, sso="form")
+    old_srv, new_srv = serve(old_state, certs), serve(new_state, certs)
+    old_origin, new_origin = (f"https://127.0.0.1:{s.server_address[1]}" for s in (old_srv, new_srv))
+    sso = serve_sso(certs, {old_origin: "/mmdk", new_origin: ""})
+    for st in (old_state, new_state):
+        st["sso_url"] = f"https://localhost:{sso.server_address[1]}"
+    settings = SyncSettings(mode="CHECK", headless=True, slow_mo_ms=0, ignore_tls_errors=True)
+
+    report = await ConfigSync(old_origin + "/mmdk/", new_origin + "/", "admin", "pw", settings=settings, runs_dir=tmp / "runs", run_id="cfg-check").run()
+    items = {i["id"]: i for i in report["items"]}
+    log.write(f"CHECK verdict: {report['verdict']}\n")
+    for i in report["items"]:
+        log.write(f"  {i['status']:<11} {i['title']} :: {i['message'][:140]}\n")
+    check("CHECK: both backends reachable through the SSO", report["verdict"].startswith("ACCESS OK"), report["verdict"])
+    check("CHECK: old backend is <portal>/xxxx/contao, new is <host>/contao",
+          report["old_backend_url"] == old_origin + "/mmdk/contao" and report["new_backend_url"] == new_origin + "/contao",
+          f"{report['old_backend_url']} | {report['new_backend_url']}")
+    check("CHECK: read access proven on both", items["access-old"]["status"] == "ALREADY_OK" and items["access-new"]["status"] == "ALREADY_OK")
+    check("CHECK: nothing was written", old_state["saves"] == 0 and new_state["saves"] == 0)
+    check("CHECK: nothing was compared (no plan)", "plan" not in report and not any(i["id"] == "page-tree" for i in report["items"]))
+    check("CHECK: SSO sign-in happened on both, Contao form only where the backend asks", old_state["sso_redirects"] >= 1 and new_state["sso_redirects"] >= 1
+          and old_state["form_logins"] == 0 and new_state["form_logins"] >= 1, f"{old_state['sso_redirects']}/{new_state['sso_redirects']} forms {old_state['form_logins']}/{new_state['form_logins']}")
+
+    bad_old, bad_new = mock_state(False, sso="direct", prefix="/mmdk"), mock_state(True, sso="direct")
+    srv_a, srv_b = serve(bad_old, certs), serve(bad_new, certs)
+    oa, ob = (f"https://127.0.0.1:{s.server_address[1]}" for s in (srv_a, srv_b))
+    sso2 = serve_sso(certs, {oa: "/mmdk", ob: ""})
+    for st in (bad_old, bad_new):
+        st["sso_url"] = f"https://localhost:{sso2.server_address[1]}"
+    wrong = await ConfigSync(oa + "/mmdk/", ob + "/", "admin", "wrong", settings=settings, runs_dir=tmp / "runs", run_id="cfg-bad").run()
+    log.write(f"WRONG PASSWORD verdict: {wrong['verdict']}\n")
+    check("wrong password: run stops with the SSO's message, nothing opened or written",
+          wrong["verdict"].startswith("STOPPED") and "Wrong username or password" in wrong["verdict"] and bad_new["saves"] == 0 and sso2.seen["failures"] >= 1,
+          wrong["verdict"][:200])
+
+
+async def main(out, mode, expire, sso=False):
     log = open(out, "w", encoding="utf-8")
     checks = []
 
@@ -246,10 +360,16 @@ async def main(out, mode, expire):
 
     tmp = Path(tempfile.mkdtemp(prefix="e2e_contao_"))
     certs = make_cert(tmp)
-    old_state, new_state = mock_state(False), mock_state(True, expire_at=25 if expire else 0)
+    old_state = mock_state(False, sso="direct" if sso else "", prefix="/mmdk" if sso else "")
+    new_state = mock_state(True, expire_at=25 if expire else 0, sso="form" if sso else "")
     old_srv, new_srv = serve(old_state, certs), serve(new_state, certs)
-    old_url, new_url = (f"https://127.0.0.1:{s.server_address[1]}/" for s in (old_srv, new_srv))
-    log.write(f"mode={mode} expire={expire} old={old_url} new={new_url}\n")
+    old_origin, new_origin = (f"https://127.0.0.1:{s.server_address[1]}" for s in (old_srv, new_srv))
+    if sso:
+        sso_srv = serve_sso(certs, {old_origin: "/mmdk", new_origin: ""})
+        for st in (old_state, new_state):
+            st["sso_url"] = f"https://localhost:{sso_srv.server_address[1]}"
+    old_url, new_url = old_origin + ("/mmdk/" if sso else "/"), new_origin + "/"
+    log.write(f"mode={mode} expire={expire} sso={sso} old={old_url} new={new_url}\n")
     sync = ConfigSync(old_url, new_url, "admin", "pw", settings=SyncSettings(mode=mode, headless=True, slow_mo_ms=0, ignore_tls_errors=True),
                       runs_dir=tmp / "runs", run_id="cfg-e2e")
     seen, report = await run_with_answers(sync, {"q-pages-alias": ("apply", None), "q-pages-searchable-new": ("apply", "yes")})
@@ -295,6 +415,14 @@ async def main(out, mode, expire):
         check("backup written before changes", (tmp / "runs" / "cfg-e2e" / "backup" / "pages-102.json").exists())
         if expire:
             check("session expiry recovered by re-login", new_state["expired"] == 1, f"expired={new_state['expired']}")
+    if sso:
+        check("old backend found under /xxxx/contao, new under /contao",
+              report["old_backend_url"] == old_origin + "/mmdk/contao" and report["new_backend_url"] == new_origin + "/contao",
+              f"{report['old_backend_url']} | {report['new_backend_url']}")
+        check("both backends were reached through the SSO sign-in", old_state["sso_redirects"] >= 1 and new_state["sso_redirects"] >= 1)
+        check("Contao's own form used only where the backend asks for it", old_state["form_logins"] == 0 and new_state["form_logins"] >= 1,
+              f"old={old_state['form_logins']} new={new_state['form_logins']}")
+        await sso_extras(certs, tmp, check, log)
     log.write("RESULT " + ("ALL PASS" if all(checks) else "SOME FAILED") + "\n")
     log.close()
 
@@ -302,6 +430,6 @@ async def main(out, mode, expire):
 if __name__ == "__main__":
     out_file = sys.argv[1]
     try:
-        asyncio.run(main(out_file, sys.argv[2] if len(sys.argv) > 2 else "APPLY_AUTO", "expire" in sys.argv[3:]))
+        asyncio.run(main(out_file, sys.argv[2] if len(sys.argv) > 2 else "APPLY_AUTO", "expire" in sys.argv[3:], "sso" in sys.argv[3:]))
     except Exception:
         Path(out_file).write_text("CRASH\n" + traceback.format_exc(), encoding="utf-8")

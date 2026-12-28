@@ -430,6 +430,7 @@
                         </select>
                         <button class="btn btn-sm btn-outline-success ms-auto" onclick="openAccepted()" title="Everything marked as expected is shown only here, for every portal and country. Revoke from here."><i class="fa-solid fa-list-check me-1"></i>Expected list (<span id="acceptedBtnCount">0</span>)</button>
                         <button class="btn btn-sm btn-outline-dark" onclick="openCompare(0)"><i class="fa-solid fa-image me-1"></i>Compare screenshots</button>
+                        <button class="btn btn-sm btn-warning" onclick="fixInContao()" title="Compare the Contao settings of the old and new portal and fix what differs"><i class="fa-solid fa-wrench me-1"></i>Fix in Contao</button>
                         <div class="btn-group">
                             <button id="exportMenuBtn" class="btn btn-sm btn-primary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="fa-solid fa-file-export me-1"></i>Export for project manager</button>
                             <div class="dropdown-menu dropdown-menu-end p-2" style="min-width:340px">
@@ -1216,6 +1217,16 @@ function viewExportHtml() {
     const dd = bootstrap.Dropdown.getInstance(document.getElementById('exportMenuBtn'));
     if (dd) dd.hide();
     window.open(exportUrl('html', '&view=true'), '_blank');
+}
+
+// Opens the configuration agent with this scan's portals filled in (the password is never carried over).
+function fixInContao() {
+    if (!fullReportData) return;
+    const s = fullReportData.summary || {};
+    const open = triageData().issues.filter(i => !i.accepted).length;
+    const q = new URLSearchParams({ old: s.old_portal_url || '', new: s.new_portal_url || '', user: document.getElementById('username').value.trim(),
+                                    from: fullReportData.run_id || '', n: open });
+    window.location.href = '/config?' + q.toString();
 }
 
 async function exportRun(format) {

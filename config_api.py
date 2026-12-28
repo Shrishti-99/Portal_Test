@@ -30,7 +30,7 @@ class ConfigJobRequest(BaseModel):
     new_portal_url: str
     username: str
     password: SecretStr
-    mode: Literal["PLAN", "APPLY_AUTO", "APPLY_ASK"] = "APPLY_AUTO"
+    mode: Literal["CHECK", "PLAN", "APPLY_AUTO", "APPLY_ASK"] = "APPLY_AUTO"
     confirm_environment: bool = False      # operator confirms the NEW portal may be configured (apply modes)
     confirm_backup: bool = False           # operator confirms a restore point of the new Contao exists (apply modes)
     require_plan: bool = True              # apply only what an approved plan contains
@@ -126,7 +126,7 @@ def build_router(jobs, base_dir: Path, runs_dir: Path = CONFIG_RUNS_DIR, decisio
         if not req.username.strip() or not req.password.get_secret_value():
             raise HTTPException(status_code=400, detail="Username and password are required")
         approved = None
-        if req.mode != "PLAN":
+        if req.mode in ("APPLY_AUTO", "APPLY_ASK"):
             if not req.confirm_environment:
                 raise HTTPException(status_code=400, detail="Confirm that the New Portal is the environment you are allowed to configure "
                                                            "(or choose 'Plan only').")

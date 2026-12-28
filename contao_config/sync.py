@@ -37,7 +37,8 @@ from contao_config.sections import (DEFAULT_SECTIONS, SECTIONS, Section, clean_l
 from core.foreground import install_banner
 from core.progress import ProgressReporter
 
-MODES = ("PLAN", "APPLY_AUTO", "APPLY_ASK")
+MODES = ("PLAN", "APPLY_AUTO", "APPLY_ASK", "CHECK")
+APPLY_MODES = ("APPLY_AUTO", "APPLY_ASK")
 SKIP_NAV = {"page", "themes", "article", "user", "group", "log", "files", "maintenance", "settings", "preview", "undo",
             "tpl_editor", "form", "login", "member", "mgroup", "debug", "backup", "repository_manager"}
 # Backend modules only an administrator has: a dedicated editing account must not see them (SOP 2, 13, 15.4).
@@ -320,7 +321,7 @@ class ConfigSync:
             ctx = await browser.new_context(viewport={"width": 1400, "height": 900}, ignore_https_errors=self.settings.ignore_tls_errors)
             if not self.settings.headless:
                 await install_banner(ctx, label, color)
-            drv = BackendDriver(await ctx.new_page(), "")
+            drv = BackendDriver(await ctx.new_page(), "", interactive=not self.settings.headless)
         base = (override or await drv.detect_backend(portal_url)).rstrip("/")
         drv.base_url = base
         self._log(f"[{label}] Contao backend: {base}")
@@ -335,6 +336,9 @@ class ConfigSync:
         self._new, self.new_backend = await self._open(browser, "NEW portal (target)", "#c2185b", self.new_portal_url, s.new_backend_url)
         self._old, self.old_backend = await self._open(browser, "OLD portal (read-only source)", "#546e7a", self.old_portal_url, s.old_backend_url)
         await self._preflight()
+        if s.mode == "CHECK":
+            await self._access_check()
+            return
         self.reporter.phase("Reading both configurations (SOP order)", 10)
         await self._discover()
         self.reporter.check_cancelled()
@@ -355,6 +359,21 @@ class ConfigSync:
             self._log(f"Contao versions: old {self.versions.get('old') or 'unknown'}, new {self.versions.get('new') or 'unknown'}")
         await self._check_account()
 
+    async def _access_check(self):
+        """'Check access only': proves both backends open with these credentials and can be read, without comparing or changing anything."""
+        self.reporter.phase("Checking read access to both backends", 60)
+        for side, label, drv, url in (("new", "NEW", self._new, self.new_backend), ("old", "OLD", self._old, self.old_backend)):
+            ver = self.versions.get(side) or "version not shown"
+            try:
+                pages = await drv.list_records("page", None, None, expand=True)
+                self._item(f"access-{side}", "2", f"{label} Contao backend: sign-in and read access", "ALREADY_OK",
+                           f"Signed in at {url} ({ver}); the page tree is readable ({len(pages)} page(s)).")
+            except ContaoError as e:
+                self._item(f"access-{side}", "2", f"{label} Contao backend: sign-in and read access", "BLOCKED",
+                           f"Signed in at {url} ({ver}) but the page tree could not be read: {e}")
+        self.verdict = ("ACCESS OK - both Contao backends can be read with this account" if not any(
+            i["status"] == "BLOCKED" for i in self.items) else "ACCESS PROBLEM - see the items below")
+
     async def _check_account(self):
         """A dedicated editing account must not see administrator modules (user management, system settings...)."""
         try:
@@ -367,7 +386,7 @@ class ConfigSync:
             self._item("account-rights", "2", "Contao account: limited editing rights", "ALREADY_OK",
                        "The signed-in account sees no administrator modules (users, groups, settings, maintenance...).")
             return
-        applying = self.settings.mode != "PLAN"
+        applying = self.settings.mode in APPLY_MODES
         blocked = applying and not self.settings.allow_privileged_account
         self._item("account-rights", "2", "Contao account: limited editing rights", "BLOCKED" if blocked else "REVIEW",
                    "The signed-in account is privileged: it can see " + ", ".join(privileged) + ". Use a dedicated account that can edit "

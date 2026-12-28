@@ -57,39 +57,42 @@
         <div class="card-body p-4">
             <form id="configForm" autocomplete="off">
                 <div class="row g-3">
+                    <div class="col-12" id="handoffBox" style="display:none;"></div>
                     <div class="col-md-6">
                         <label class="form-label fw-bold"><span class="badge bg-secondary me-1">BASELINE</span> Old Portal URL (Reference)</label>
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="fa-solid fa-clock-rotate-left text-secondary"></i></span>
-                            <input type="url" class="form-control font-monospace" id="old_portal_url" required>
+                            <input type="url" class="form-control font-monospace" id="old_portal_url" oninput="updateBackends()" required>
                         </div>
-                        <small class="text-muted">Format: <code>https://portal.mazdaeur.com/xxx/</code></small>
+                        <small class="text-muted">Format: <code>https://portal.mazdaeur.com/xxxx/</code> &rarr; Contao at <code>https://portal.mazdaeur.com/xxxx/contao</code></small>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-bold"><span class="badge bg-danger me-1">TARGET</span> New Portal URL (to be configured)</label>
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="fa-solid fa-wand-magic-sparkles text-danger"></i></span>
-                            <input type="url" class="form-control font-monospace" id="new_portal_url" required>
+                            <input type="url" class="form-control font-monospace" id="new_portal_url" oninput="updateBackends()" required>
                         </div>
-                        <small class="text-muted">Format: <code>https://xxx.portal.mazdaeur.com/</code></small>
+                        <small class="text-muted">Format: <code>https://xxxx.portal.mazdaeur.com/</code> &rarr; Contao at <code>https://xxxx.portal.mazdaeur.com/contao</code></small>
                     </div>
+                    <div class="col-12"><div class="small p-2 rounded bg-light border" id="derivedBackends"></div></div>
 
                     <div class="col-md-4">
                         <label class="form-label fw-bold">User Name</label>
                         <div class="input-group"><span class="input-group-text"><i class="fa-solid fa-user"></i></span>
-                            <input type="text" class="form-control" id="username" autocomplete="off" placeholder="Contao backend username" required></div>
+                            <input type="text" class="form-control" id="username" autocomplete="off" placeholder="Portal SSO username (also used for Contao)" required></div>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label fw-bold">Password</label>
                         <div class="input-group"><span class="input-group-text"><i class="fa-solid fa-key"></i></span>
-                            <input type="password" class="form-control" id="password" autocomplete="new-password" placeholder="Contao backend password" required></div>
+                            <input type="password" class="form-control" id="password" autocomplete="new-password" placeholder="Portal SSO password" required></div>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label fw-bold">Mode</label>
                         <select class="form-select" id="mode" onchange="modeChanged()">
-                            <option value="APPLY_AUTO" selected>Apply automatically (verified)</option>
+                            <option value="CHECK">Check access only (sign-in test)</option>
+                            <option value="PLAN" selected>Plan only (saves nothing)</option>
+                            <option value="APPLY_AUTO">Apply automatically (verified)</option>
                             <option value="APPLY_ASK">Ask before each change</option>
-                            <option value="PLAN">Plan only (saves nothing)</option>
                         </select>
                     </div>
                     <div class="col-md-1 d-flex align-items-end">
@@ -131,10 +134,10 @@
                         <a class="small text-decoration-none" data-bs-toggle="collapse" href="#advancedSettings"><i class="fa-solid fa-gear me-1"></i>Advanced settings</a>
                         <div class="collapse mt-2" id="advancedSettings">
                             <div class="row g-3 p-3 border rounded bg-light">
-                                <div class="col-md-5"><label class="form-label small fw-bold">Old Contao backend URL <small class="text-muted fw-normal">(only if auto-detect fails)</small></label>
-                                    <input type="url" class="form-control form-control-sm font-monospace" id="old_backend_url" placeholder="https://portal.mazdaeur.com/contao"></div>
-                                <div class="col-md-5"><label class="form-label small fw-bold">New Contao backend URL <small class="text-muted fw-normal">(only if auto-detect fails)</small></label>
-                                    <input type="url" class="form-control form-control-sm font-monospace" id="new_backend_url" placeholder="https://mme.portal.mazdaeur.com/contao"></div>
+                                <div class="col-md-5"><label class="form-label small fw-bold">Old Contao backend URL <small class="text-muted fw-normal">(only if the standard address does not work)</small></label>
+                                    <input type="url" class="form-control form-control-sm font-monospace" id="old_backend_url" oninput="updateBackends()" placeholder="https://portal.mazdaeur.com/xxxx/contao"></div>
+                                <div class="col-md-5"><label class="form-label small fw-bold">New Contao backend URL <small class="text-muted fw-normal">(only if the standard address does not work)</small></label>
+                                    <input type="url" class="form-control form-control-sm font-monospace" id="new_backend_url" oninput="updateBackends()" placeholder="https://xxxx.portal.mazdaeur.com/contao"></div>
                                 <div class="col-md-2"><label class="form-label small fw-bold">Slow motion (ms)</label>
                                     <input type="number" class="form-control form-control-sm" id="slow_mo_ms" value="250" min="0" max="2000" step="50"></div>
                                 <div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="ignore_tls_errors"><label class="form-check-label small text-danger" for="ignore_tls_errors">Ignore TLS certificate errors (not recommended)</label></div></div>
@@ -304,7 +307,7 @@ function resetAll() {
     if (jobId) { navigator.sendBeacon('/api/jobs/' + jobId + '/cancel'); jobId = null; }
     report = null; lastState = null;
     ['itemsBody', 'liveItems', 'loaderLog', 'resultLog', 'verdictBanner', 'approveBox', 'questionBox', 'controlsBox', 'planReviewBox'].forEach(id => { const e = $(id); if (e) { e.innerHTML = ''; e.textContent = ''; } });
-    $('approveBox').style.display = 'none'; $('questionBox').style.display = 'none';
+    $('approveBox').style.display = 'none'; $('questionBox').style.display = 'none'; $('handoffBox').style.display = 'none';
     $('resultsSection').style.display = 'none'; $('loader').style.display = 'none'; $('formCard').style.display = 'block';
     $('old_portal_url').value = DEFAULTS.old; $('new_portal_url').value = DEFAULTS.neu;
     ['username', 'password', 'old_backend_url', 'new_backend_url', 'itemSearch'].forEach(id => $(id).value = '');
@@ -315,12 +318,43 @@ function resetAll() {
     $('itemFilter').value = 'ALL'; $('sectionFilter').value = '';
     $('max_records').value = 60; $('max_changes').value = 40;
     document.querySelectorAll('.sec-box').forEach(b => b.checked = b.value !== 'news-archives');
-    modeChanged(); switchTab('Items'); loadPlans(); loadSettings();
+    modeChanged(); switchTab('Items'); loadPlans(); loadSettings(); updateBackends();
+}
+
+// Same rule as the server: new portal -> https://xxxx.portal.../contao ; old portal -> https://portal.../xxxx/contao
+function backendFor(url) {
+    try {
+        const u = new URL(url), segs = u.pathname.split('/').filter(Boolean);
+        if (segs.length && segs[segs.length - 1].toLowerCase() === 'contao') segs.pop();
+        return u.origin + (segs.length ? '/' + segs[0] : '') + '/contao';
+    } catch (e) { return ''; }
+}
+function updateBackends() {
+    const o = $('old_backend_url').value.trim() || backendFor($('old_portal_url').value.trim());
+    const n = $('new_backend_url').value.trim() || backendFor($('new_portal_url').value.trim());
+    $('derivedBackends').innerHTML = `<i class="fa-solid fa-link me-1 text-secondary"></i>Contao backends that will be opened: <b>Old</b> <code>${esc(o || '?')}</code> &middot; <b>New</b> <code>${esc(n || '?')}</code>.
+        You sign in once per backend with your portal SSO account (and the Contao form, if it asks).`;
+}
+
+// Opened from the parity results ("Fix in Contao"): carry the portals over and explain the next steps.
+function applyHandoff() {
+    const q = new URLSearchParams(location.search);
+    if (q.get('old')) $('old_portal_url').value = q.get('old');
+    if (q.get('new')) $('new_portal_url').value = q.get('new');
+    if (q.get('user')) $('username').value = q.get('user');
+    updateBackends();
+    if (!q.get('from')) return;
+    const n = parseInt(q.get('n'), 10);
+    $('handoffBox').style.display = 'block';
+    $('handoffBox').innerHTML = `<div class="alert alert-info mb-0 small"><b><i class="fa-solid fa-wrench me-1"></i>Fix in Contao</b> &mdash; opened from parity scan <code>${esc(q.get('from'))}</code>${isNaN(n) ? '' : ` (${n} open issue(s))`}.
+        Portals and user name are filled in; enter your password. Recommended order: <b>1.</b> <i>Check access only</i> &rarr; <b>2.</b> <i>Plan only</i> (compares every Contao section old vs new and lists the fixes) &rarr; <b>3.</b> a second person approves the plan &rarr; <b>4.</b> <i>Apply</i>.
+        Differences in menus, links and wording usually come from page, module and article settings, which this tool compares field by field.</div>`;
 }
 function modeChanged() {
-    const plan = $('mode').value === 'PLAN';
-    $('envBox').style.display = plan ? 'none' : 'block';
-    $('btnStartText').innerHTML = plan ? 'Compare &amp; Plan' : 'Compare &amp; Configure';
+    const mode = $('mode').value;
+    const apply = mode === 'APPLY_AUTO' || mode === 'APPLY_ASK';
+    $('envBox').style.display = apply ? 'block' : 'none';
+    $('btnStartText').innerHTML = mode === 'CHECK' ? 'Check access' : (mode === 'PLAN' ? 'Compare &amp; Plan' : 'Compare &amp; Configure');
     planChanged();
 }
 function planChanged() { $('planPicker').style.display = $('require_plan').checked ? 'block' : 'none'; }
@@ -335,7 +369,7 @@ async function loadPlans(select) {
         $('planHint').textContent = plans.length ? '' : 'No approved plan yet: run "Plan only", have a second person approve it in the results, then come back.';
     } catch (e) {}
 }
-document.addEventListener('DOMContentLoaded', () => { modal = new bootstrap.Modal($('itemModal')); resetAll(); });
+document.addEventListener('DOMContentLoaded', () => { modal = new bootstrap.Modal($('itemModal')); resetAll(); applyHandoff(); });
 window.addEventListener('pageshow', e => { if (e.persisted) resetAll(); });
 window.addEventListener('beforeunload', () => { if (jobId) navigator.sendBeacon('/api/jobs/' + jobId + '/cancel'); });
 
@@ -497,7 +531,7 @@ function renderReport(r) {
 }
 
 function renderControls(r) {
-    const c = r.controls || {}, p = c.plan || {}, apply = r.mode !== 'PLAN' && r.kind === 'configuration';
+    const c = r.controls || {}, p = c.plan || {}, apply = ['APPLY_AUTO', 'APPLY_ASK'].includes(r.mode) && r.kind === 'configuration';
     const lines = [];
     if (apply) {
         lines.push(p.plan_run_id ? `<i class="fa-solid fa-user-check text-success me-1"></i>Plan <b>${esc(p.plan_run_id)}</b> approved by <b>${esc(p.reviewer)}</b> (${esc(p.approved_at)})${p.rejected ? ` &middot; <span class="text-danger">${p.rejected} change(s) were not in the plan and were not applied</span>` : ''}`

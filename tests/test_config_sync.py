@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from contao_config.driver import backend_candidates
 from contao_config.export import report_to_csv, report_to_html
 from contao_config.sync import ConfigSync, SyncSettings, clean_label, diff_lists, market_code
 from config_api import EVIDENCE_FILE, RUN_ID, load_config_report
@@ -74,6 +75,33 @@ def test_clean_label_diff_and_market():
     d = diff_lists([{"label": "Home"}, {"label": "Press [x]"}, {"label": "Gone"}], [{"label": "home"}, {"label": "Press"}, {"label": "Press"}, {"label": "New"}])
     assert d["missing_in_new"] == ["Gone"] and d["extra_in_new"] == ["New"] and d["ambiguous"] == ["Press"]
     assert market_code("https://mme.portal.mazdaeur.com/") == "mme" and market_code("https://portal.mazdaeur.com/mmuk/") == "mmuk"
+
+
+def test_contao_backend_addresses_follow_the_portal_layout():
+    assert backend_candidates("https://mmdk.portal.mazdaeur.com/") == ["https://mmdk.portal.mazdaeur.com/contao"]
+    assert backend_candidates("https://portal.mazdaeur.com/mmdk/") == ["https://portal.mazdaeur.com/mmdk/contao"]
+    assert backend_candidates("https://portal.mazdaeur.com/mmdk") == ["https://portal.mazdaeur.com/mmdk/contao"]
+    assert backend_candidates("https://portal.mazdaeur.com/mmdk/contao") == ["https://portal.mazdaeur.com/mmdk/contao"]
+    assert "https://portal.mazdaeur.com/contao" not in backend_candidates("https://portal.mazdaeur.com/mmdk/en/")   # the site root is a different Contao
+    assert backend_candidates("https://portal.mazdaeur.com/mmdk/en/")[0] == "https://portal.mazdaeur.com/mmdk/contao"
+
+
+# ---------------------------------------------------------------- check access
+def test_check_access_proves_sign_in_and_read_access_without_comparing_or_writing(tmp_path):
+    old, new = standard()
+    report = aio(make_sync(old, new, "CHECK", tmp_path).run())
+    items = by_id(report)
+    assert report["verdict"].startswith("ACCESS OK")
+    assert items["access-old"]["status"] == "ALREADY_OK" and items["access-new"]["status"] == "ALREADY_OK"
+    assert "page(s)" in items["access-new"]["message"]
+    assert old.saves == 0 and new.saves == 0
+    assert "page-tree" not in items and "plan" not in report and report["tiles"]["planned"] == 0
+
+
+def test_check_access_with_an_administrator_account_only_warns(tmp_path):
+    old, new = standard(dict(nav=NAV + [{"do": "user", "label": "Users"}]))
+    report = aio(make_sync(old, new, "CHECK", tmp_path).run())
+    assert report["verdict"].startswith("ACCESS OK") and by_id(report)["account-rights"]["status"] == "REVIEW"
 
 
 # ---------------------------------------------------------------- apply

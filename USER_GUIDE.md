@@ -122,27 +122,39 @@ $env:PORTAL_PASSWORD = '...'            # or leave it out and you will be prompt
 Open `http://127.0.0.1:8110/config`, or click **Portal Configuration** in the header of the main page.
 
 ### 3.1 Before you start
+- **Contao addresses.** The agent opens the backends at the standard addresses, built from the two portal URLs you enter (the page shows them under the URL fields):
+  | Portal | Contao backend |
+  |---|---|
+  | New: `https://xxxx.portal.mazdaeur.com/` | `https://xxxx.portal.mazdaeur.com/contao` |
+  | Old: `https://portal.mazdaeur.com/xxxx/` | `https://portal.mazdaeur.com/xxxx/contao` |
+
+  (`xxxx` is the country/market code, e.g. `mmdk`.) The site root `https://portal.mazdaeur.com/contao` is a different Contao and is never used. Only if a market uses a different address, type it under *Advanced settings* (Old/New Contao backend URL).
+- **Sign-in.** Use your **portal SSO username and password**. Both Contao backends sit behind the Mazda SSO: the agent signs in there, and then also fills Contao's own login form if one appears. A wrong password stops the run with the SSO's message. Keep **Live** ticked so you can complete an MFA prompt in the browser window.
 - Use a **dedicated Contao account** for the agent (not a full administrator). The agent checks the account's backend menu: if it sees administrator modules (users, groups, settings, maintenance, log, template editor), **applying is blocked** unless you tick *Allow a privileged account* in Advanced settings. Plan-only runs only warn.
 - Apply only to an **acceptance / test** environment, and take a **database backup first**.
 - Roles, groups, permissions, publication and access fields can never be written, and the agent cannot delete anything.
 
 ### 3.2 The recommended workflow
-1. **Plan only** (default mode)
-   - Enter the old and new portal URLs, username and password, then click **Compare & Configure**.
-   - Both Contao backends are found automatically (`/contao`; set them under *Advanced settings* if detection fails).
-   - The agent reads and compares in SOP order and **saves nothing**. Two windows open (OLD grey, NEW pink) and the setting being read is highlighted orange.
-2. **Review** the results: KPI tiles, a filterable table, and a detail view with old/new/before/after screenshots. Use **Export** for an HTML report (screenshots embedded), CSV or JSON.
-3. **Second-person approval**
+0. **Fix from the parity results (optional).** On the parity results page click **Fix in Contao**. The configuration page opens with the same old and new portal and your user name filled in (the password is never carried over) and a short reminder of the steps below.
+1. **Check access only** (mode *Check access only*)
+   - Enter the portal URLs, username and password, then click **Check access**. No confirmations are needed.
+   - The agent signs in to both Contao backends through the SSO, reads the Contao version and the page tree, checks the account's rights, and stops. Nothing is compared, planned or saved.
+   - You get `ACCESS OK` or the exact reason it failed (wrong password, backend address not found, the account cannot open the backend). Do this first whenever you start on a new market.
+2. **Plan only** (default mode)
+   - Click **Compare & Plan**. The agent finds both Contao backends at the addresses in 3.1 and signs in through the SSO.
+   - It reads and compares in SOP order and **saves nothing**. Two windows open (OLD grey, NEW pink) and the setting being read is highlighted orange.
+3. **Review** the results: KPI tiles, a filterable table, and a detail view with old/new/before/after screenshots. Use **Export** for an HTML report (screenshots embedded), CSV or JSON.
+4. **Second-person approval**
    - A **different person** opens the plan-review card, types their name and clicks **Approve plan**.
    - The plan is then locked with a fingerprint. A plan older than 72 hours, or made for other portals or sections, cannot be used.
-4. **Apply**
+5. **Apply**
    - Choose the mode:
      - **Apply automatically**: applies the unambiguous changes in the approved plan.
      - **Ask before each change**: waits for *Approve / Skip* per change, or *Approve all remaining*.
    - Tick **the environment confirmation** and **the backup confirmation**, select the approved plan, and start.
    - Each change is saved, re-read and compared. If the value does not match it is restored and the run stops.
-5. **Check the report.** After applying, an automatic read-only **verification pass** re-compares both backends, then a **public-side check** compares the public pages (social links, footer links, `.html` suffix, sampled internal links).
-6. **Undo** (if needed): click **Undo this run** to restore every field from the run's changelog. Records someone else edited since are left alone and reported. A run can be undone once.
+6. **Check the report.** After applying, an automatic read-only **verification pass** re-compares both backends, then a **public-side check** compares the public pages (social links, footer links, `.html` suffix, sampled internal links).
+7. **Undo** (if needed): click **Undo this run** to restore every field from the run's changelog. Records someone else edited since are left alone and reported. A run can be undone once.
 
 ### 3.3 Sections compared field by field
 Tick which sections to compare under *Advanced settings*: **Pages, Frontend modules, Articles, Page layouts, News archives**. Records are paired by name (only when the name is unique on both sides). Every field is classified:
@@ -195,6 +207,9 @@ Stale-record guard (never overwrites a colleague's edit), side-effect check, ret
 | Excel pictures look small | Click **Open full size** in the row, or use the files in the ZIP's `screenshots/` folder. |
 | A difference keeps coming back | It was not marked as expected, or it was revoked. Check the **Expected list**. |
 | Configuration run says "privileged account" | Use a dedicated limited Contao account (3.1), or tick *Allow a privileged account* knowingly. |
+| Configuration run stops: "Sign-in ... failed: SSO authentication error" | The SSO rejected the user name or password. Use the same credentials as the portal login, then run **Check access only** again. |
+| "Contao backend not found" or "no Contao backend opened" | Check the two addresses shown under the URL fields. If the market uses another address, type it under *Advanced settings* (Old/New Contao backend URL). Also confirm the account is allowed to open the Contao backend. |
+| The SSO asks for MFA during a configuration run | Keep **Live** ticked and complete the prompt in the browser window; with Live off the run cannot wait for you. |
 | Apply is blocked: "no approved plan" | Run **Plan only**, have a second person approve it, then select it in the apply step. |
 | A scan is slow | Lower *Max pages* and *Deep-compared pages* in Advanced settings, or use **Quick** / **Targeted** mode. |
 

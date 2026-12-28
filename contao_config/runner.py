@@ -161,7 +161,7 @@ class ConfigRunner:
             ctx = await browser.new_context(viewport={"width": 1400, "height": 900})
             if not self.headless:
                 await install_banner(ctx, label, color)
-            driver = BackendDriver(await ctx.new_page(), url)
+            driver = BackendDriver(await ctx.new_page(), url, interactive=not self.headless)
         how = await driver.login(self._username, self._password, self.manual_login_seconds,
                                  log=lambda m: self._log(f"[{label}] {m}", "warn"))
         self._log(f"[{label}] signed in ({how}) at {url}")

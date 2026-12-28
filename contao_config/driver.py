@@ -18,6 +18,7 @@ from urllib.parse import urlencode, urlparse
 from playwright.async_api import Page
 
 from contao_config.manifest import RecordRef
+from core.auth_manager import AuthManager
 
 FORM_SELECTOR = 'form.tl_edit_form, form[id^="tl_"]'
 
@@ -110,7 +111,8 @@ NAV_JS = r"""() => {
 LOGIN_OR_BACKEND_JS = r"""() => {
   const pw = document.querySelector('input[name="password"]');
   const login = !!(pw && pw.getClientRects().length && document.querySelector('input[name="username"]'));
-  const backend = !!document.querySelector('#tmenu, #left, #main, body.be, .tl_navigation, form.tl_edit_form');
+  const backend = !!document.querySelector('#tmenu, #left, #main, #container, body.be, .tl_navigation, form.tl_edit_form') ||
+                  /contao/i.test(document.title || '');
   return { login, backend };
 }"""
 
@@ -137,10 +139,27 @@ def normalize(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
+def backend_candidates(portal_url: str) -> List[str]:
+    """Where the Contao backend of a portal lives:
+    new portals  https://xxxx.portal.mazdaeur.com/        -> https://xxxx.portal.mazdaeur.com/contao
+    old portals  https://portal.mazdaeur.com/xxxx/        -> https://portal.mazdaeur.com/xxxx/contao
+    The site root (https://portal.mazdaeur.com/contao) is a different Contao and is never used for a market portal."""
+    parsed = urlparse(portal_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    segments = [s for s in parsed.path.split("/") if s]
+    if segments and segments[-1].lower() == "contao":   # a backend address was typed in
+        segments = segments[:-1]
+    out = [f"{origin}/{segments[0]}/contao" if segments else f"{origin}/contao"]
+    if len(segments) > 1:
+        out.append(f"{origin}/{'/'.join(segments)}/contao")
+    return out
+
+
 class BackendDriver:
-    def __init__(self, page: Page, base_url: str = ""):
+    def __init__(self, page: Page, base_url: str = "", interactive: bool = False):
         self.page = page
         self.base_url = base_url.rstrip("/")
+        self.interactive = interactive   # a person can see the window (needed to complete an MFA prompt)
         self._credentials: Optional[tuple] = None
         self._manual_seconds = 180
         self._relogins = 0
@@ -162,26 +181,19 @@ class BackendDriver:
         return self._url(ref.do, ref.table, ref.id, edit=True)
 
     async def detect_backend(self, portal_url: str) -> str:
-        """Finds the Contao backend URL of a portal by probing the usual locations (never guesses silently)."""
-        parsed = urlparse(portal_url)
-        origin = f"{parsed.scheme}://{parsed.netloc}"
-        segments = [s for s in parsed.path.split("/") if s]
-        candidates = [f"{origin}/contao"]
-        if segments:
-            candidates += [f"{origin}/{segments[0]}/contao", f"{origin}/{'/'.join(segments)}/contao"]
-        seen, tried = set(), []
-        for url in candidates:
-            if url in seen:
-                continue
-            seen.add(url)
+        """Finds the Contao backend URL of a portal (see backend_candidates). The backend normally sits behind the Mazda SSO,
+        so a redirect to another host (the SSO sign-in) counts as 'found'; the sign-in then confirms it really is Contao."""
+        tried = []
+        for url in backend_candidates(portal_url):
             try:
-                resp = await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                resp = await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
                 await self.page.wait_for_timeout(800)
                 state = await self.page.evaluate(LOGIN_OR_BACKEND_JS)
+                redirected = urlparse(self.page.url).hostname != urlparse(url).hostname
             except Exception as e:
                 tried.append(f"{url} ({str(e)[:60]})")
                 continue
-            if resp and resp.status < 400 and (state["login"] or state["backend"]):
+            if resp and resp.status < 400 and (state["login"] or state["backend"] or redirected):
                 return url
             tried.append(f"{url} (HTTP {resp.status if resp else '?'}, no Contao login)")
         raise ContaoError("Contao backend not found for " + portal_url + ". Tried: " + "; ".join(tried)
@@ -194,14 +206,43 @@ class BackendDriver:
         except Exception:
             return False
 
+    async def _confirm_backend(self, how: str) -> str:
+        """After signing in the Contao backend must really be on screen (not the portal home page or an error page)."""
+        state = {"backend": False}
+        for _ in range(3):
+            try:
+                state = await self.page.evaluate(LOGIN_OR_BACKEND_JS)
+            except Exception:
+                state = {"backend": False}
+            if state["backend"]:
+                return how
+            await self.page.wait_for_timeout(1500)
+        title = ""
+        try:
+            title = (await self.page.title())[:60]
+        except Exception:
+            pass
+        raise ContaoError(f"Signed in, but no Contao backend opened at {self.base_url} (the browser is at {self.page.url[:100]}, "
+                          f"page title '{title}'). Check the backend URL, or that this account may open the Contao backend.")
+
     async def login(self, username: str, password: str, manual_seconds: int = 180, log=None) -> str:
-        """Signs in with the entered account, or waits for the operator to sign in (SSO/MFA) in the visible window."""
+        """Signs in to the backend: first the Mazda SSO (when the backend redirects there), then the Contao form if one is shown.
+        Without credentials it waits for the operator to sign in in the visible window."""
         log = log or (lambda *_: None)
         self._credentials, self._manual_seconds = (username, password) if username and password else None, manual_seconds   # memory only
+        sso = False
+        if username and password:
+            auth = AuthManager(username, password, interactive=self.interactive, log=lambda m: log(m), allow_target_login_form=True)
+            res = await auth.authenticate(self.page, self.base_url)
+            if not res["authenticated"]:
+                raise ContaoError(f"Sign-in to {self.base_url} failed: {res.get('error') or 'unknown error'}")
+            sso = res["auth_method"] != "Active SSO Session"
+            if sso:
+                log(f"Signed in through {res['auth_method']}.")
         await self.page.goto(self.base_url, wait_until="domcontentloaded", timeout=60000)
         await self.page.wait_for_timeout(1500)
         if not await self._on_login_screen():
-            return "existing session"
+            return await self._confirm_backend("SSO" if sso else "existing session")
         user_box = self.page.locator('input[name="username"]').first
         if username and password and await user_box.count():
             await user_box.fill(username)
@@ -213,7 +254,7 @@ class BackendDriver:
                 pass
             await self.page.wait_for_timeout(1500)
             if not await self._on_login_screen():
-                return "credentials"
+                return await self._confirm_backend("SSO + Contao form" if sso else "credentials")
             log("Login form is still showing - waiting for you to finish signing in (MFA/SSO) in the browser window.")
         else:
             log("Waiting for you to sign in in the browser window.")
@@ -221,7 +262,9 @@ class BackendDriver:
             await asyncio.sleep(1)
             try:
                 if not await self._on_login_screen() and "login" not in self.page.url.lower():
-                    return "manual sign-in"
+                    return await self._confirm_backend("manual sign-in")
+            except ContaoError:
+                raise
             except Exception:
                 continue
         raise ContaoError(f"Not signed in to {self.base_url} within {manual_seconds}s")
